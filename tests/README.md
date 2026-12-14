@@ -10,13 +10,15 @@ tests/run.sh real       # contre un vrai Frigate 0.18.4 jetable
 
 Il faut Docker. Au premier lancement, le script télécharge deux fichiers épinglés par SHA-256 dans `tests/.cache/` : l'intégration Frigate 5.16.0 et `hass-web-proxy-lib` 0.0.8. Les images par défaut sont `ghcr.io/home-assistant/home-assistant:2026.12.2`, `eclipse-mosquitto:2.1.2` (épinglée par empreinte) et, pour `real`, `ghcr.io/blakeblackshear/frigate:0.18.4`. Les variables `HA_IMAGE`, `MQTT_IMAGE` et `FRIGATE_IMAGE` les remplacent.
 
-Chaque lancement crée un réseau Docker `--internal` nommé `bp1-test-<pid>`, sans port publié. Il y lance deux conteneurs, plus Frigate pour `real`, avec des volumes temporaires. Le `trap` de sortie supprime le tout. Rien ne joint Internet ni une instance réelle.
+Chaque lancement crée un réseau Docker `--internal` nommé `bp1-test-<pid>` (ou `$BP1_RUN`), sans port publié. Il y lance deux conteneurs, plus Frigate pour `real`, avec des volumes temporaires. Le `trap` de sortie supprime le tout. Rien ne joint Internet ni une instance réelle.
+
+Sortie : `mqtt-trace.txt`, la trace du broker de test (heure UTC, QoS, retain tel que publié, topic, charge utile avec le texte de l'IA remplacé par sa longueur), dans `$BP1_OUT` ou un dossier temporaire affiché à la fin. La CI la garde en artefact `bp1-mqtt-trace`.
 
 ## Composants
 
 - `ha/config/` : configuration Home Assistant minimale. Le script y ajoute le blueprint, l'intégration Frigate et le paquet d'exemple [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml), seulement redirigé vers les instances de test.
 - `ha/custom_components/bp1_test/` : fixture de test, à ne jamais installer ailleurs. Elle crée les entrées MQTT et Frigate. Elle simule deux API Frigate 0.18.4 (`127.0.0.1:5000`, préfixe `frigate`, caméras `front`, `garden`, `yard` ; `127.0.0.1:5001`, préfixe `frigate2`, caméras homonymes `front`, `garden`) et expose une API de pilotage (`127.0.0.1:5099`). Les réponses suivent les sources de Frigate 0.18.4 et les captures de `fixtures/frigate-0.18.4/`. Cela vaut pour les codes, le corps `subLabel`, le POST asynchrone et le cache nginx de 5 s contourné par `X-Cache-Bypass`. Des réglages injectent les pannes : POST refusé, écriture visible après n lectures, erreur de lecture, revue absente ou en erreur, description remplacée pendant la vérification.
-- `scenarios.py` : pilote exécuté dans le conteneur Home Assistant. Il publie les messages `tracked_object_update` et vérifie pour chaque cas les lectures, les POST, la sous-étiquette finale et les confirmations. À chaque confirmation, il relit Frigate comme le ferait BP2 : une confirmation qui précéderait l'état est une erreur.
+- `scenarios.py` : pilote exécuté dans le conteneur Home Assistant. Il publie les messages `tracked_object_update` et vérifie pour chaque cas les lectures, les POST, la sous-étiquette finale et les confirmations. À chaque confirmation, il relit Frigate comme le ferait BP2 : une confirmation qui précéderait l'état est une erreur. Chaque confirmation doit partir au plus 5 s après la publication de la description, sous l'attente de 8 s de BP2, sauf le cas du POST sans réponse (délai de 10 s du `rest_command`). Le pilote s'abonne à `#` en MQTT 5 (retain tel que publié) et écrit la trace du broker.
 - `fixtures/contract-26.json` : jeu de données partagé de #26, copié à l'identique ; BP2 utilise le même fichier.
 - `check_static.py` : contrôles sans Docker, lancés par la CI (entrées du blueprint, mode `queued`, JSON, paquet d'exemple).
 
@@ -25,7 +27,7 @@ Chaque lancement crée un réseau Docker `--internal` nommé `bp1-test-<pid>`, s
 | Groupe | Cas rejoués |
 |---|---|
 | `contract` | `priority_cases` (lignes, clé dans les deux listes, configuration par défaut, autre label `car`) avec une sous-étiquette initiale vide puis `false_positive`, `write_cases` dont une autre sous-étiquette (remplacée par un rejet, laissée sinon), chacun en variantes `compact` et `spaced`. `structure_cases` avec les deux états initiaux. `sequences` dans les deux variantes. |
-| `api` | Cache nginx contourné, POST visible après 3 lectures, POST jamais visible (dix relectures), POST refusé (403), lecture en erreur (500), description remplacée puis réévaluée, revue trouvée, revue d'une autre caméra, revue en erreur, revue absente puis disponible, message en double, deux corrections rapides. Description remplacée avant que l'écriture soit visible. POST appliqué mais réponse perdue (502 ou délai dépassé), avec ou sans écriture visible. |
+| `api` | Cache nginx contourné, POST visible après 3 lectures, POST jamais visible (dix relectures), POST refusé (403), lecture en erreur (500), description remplacée puis réévaluée, revue trouvée, revue d'une autre caméra, revue en erreur, revue absente puis disponible, message en double, deux corrections rapides. Description remplacée avant que l'écriture soit visible. POST appliqué mais réponse perdue (502 ou délai dépassé), avec ou sans écriture visible. Confirmation au plus 5 s après la description. |
 | `scope` | Message sans caméra, caméra hors de tout périmètre, deux instances avec caméras homonymes et marque personnalisée, mauvais préfixe (404), même identifiant sur les deux instances, sélection mixte, aucune instance, instance indisponible puis revenue, nom affiché changé, identifiant d'entité changé avec ou sans sélection, caméra ajoutée après coup. Nom de caméra numérique (`123`), marques `True` et `None`, marque entourée d'espaces refusée, nom de caméra invalide venu de MQTT jamais recopié au journal. |
 | `consumer` | Aucun abonné (BP2 absent), confirmation non retenue, aucune erreur au journal, journal de décision sans texte de l'IA. |
 | `reload` | Automatisation arrêtée pendant une vérification avec deux descriptions en file : aucune n'est rejouée. La suivante est traitée. Démontre l'absence de reprise de la v1 : un redémarrage vide aussi la file. |
@@ -50,14 +52,15 @@ Home Assistant 2026.12.2, intégration Frigate 5.16.0, Frigate 0.18.4.
 | Nom d'action modélisé (`rest_command.{{ api }}_event`) | Accepté | Tous les groupes | — |
 | Lecture fraîche de l'API Frigate | Cache nginx de 5 s sur les réponses JSON | `nginx.conf` de l'image 0.18.4 ; premier essai `real` sans l'en-tête : décisions sur des descriptions périmées ; groupe `api` vérifie l'en-tête | En-tête `X-Cache-Bypass: 1` |
 | Délai d'application du POST `sub_label` | 0,3 à 0,5 s mesurées | Groupe `real` | Relectures bornées |
-| BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | Non testé ici (BP2) | Marque saisie à la main dans BP1 et BP2 |
+| BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | S20 (BP2) | Marque saisie à la main dans BP1 et BP2 |
+| Marque configurée partagée avec BP2 | Même valeur saisie dans `false_positive_label` des deux blueprints ; BP2 n'exclut que sa marque | `scope` (BP1 écrit `faux_positif`), S27 (BP2 exclut `faux_positif`, l'automatisation réglée sur `false_positive` ne l'exclut pas) | — |
 | Persistance des exécutions en file | Aucune : arrêter l'automatisation vide la file ; un redémarrage fait de même (non rejoué) | Groupe `reload` | Aucune reprise (choix de la v1) |
 | Rendu du formulaire dans l'interface | Non testé | — | — |
 
 ## Non couvert
 
 - Import du blueprint et rendu du formulaire par l'interface de Home Assistant.
-- Détection de BP1 actif par BP2 (sélecteur d'entité côté BP2) et parcours couplé BP1 + BP2.
+- Parcours couplé avec le vrai BP1 dans le même Home Assistant que BP2 : BP2 simule BP1 par ses messages et ses marques.
 - Vraies réponses d'IA : modèle local contre fournisseur distant. Les réponses sont synthétiques (#26).
 - Revue réelle : Frigate ne crée pas de revue pour un événement manuel. La recherche de revue est testée sur le simulateur et sur le 404 réel.
 - Redémarrage réel de Home Assistant : l'arrêt de l'automatisation sert d'équivalent (groupe `reload`).

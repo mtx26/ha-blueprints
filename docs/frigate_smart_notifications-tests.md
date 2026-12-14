@@ -17,7 +17,7 @@ tests/bp2/ui_form.sh <playwright-core> <sortie>   # captures du formulaire
 ```
 
 Images : `ghcr.io/home-assistant/home-assistant:2026.12.2`,
-`eclipse-mosquitto:latest` (variables `HA_IMAGE`, `MQTT_IMAGE`). Sorties :
+`eclipse-mosquitto:2.1.2` épinglée par empreinte (variables `HA_IMAGE`, `MQTT_IMAGE`). Sorties :
 `decisions.md`, `rows.json`, `journal.txt` (messages MQTT, appels API et
 envois, horodatés), `calls.json`, `pushes.json`, `payloads.json`,
 `home-assistant.log`. Le script échoue si une vérification échoue.
@@ -57,10 +57,11 @@ Doubles de test :
 | Historique (`recorder`) | HA 2026.12.2 | 16 Ko par attribut, 32 Ko par événement | — | Exclusion dans le paquet |
 | Script d'envoi en file (`mode: queued`) | HA 2026.12.2 | Ordre des envois | S03, S11 (ordre des envois) ; S25 (script absent : arrêt avec erreur) | — |
 | Longueur du `tag` (`apns-collapse-id`, 64 octets) | iOS | Une notification par revue | G1, G2 (pire cas) | Empreinte md5 au-delà de 64 octets |
-| `trigger_variables` dans un topic MQTT | HA 2026.12.2 | Préfixe par instance | S13 | — |
+| `trigger_variables` dans un topic MQTT | HA 2026.12.2 | Préfixe par instance | S13 (dans les deux sens) | — |
 | Capteur `template` à déclencheur, attributs restaurés | HA 2026.12.2 | État conservé au redémarrage | S17, S18 | — |
 | Script `parallel` + événement | HA 2026.12.2 | Minuterie sans bloquer la file | S02, S04, S08 | Aucune reprise après redémarrage (v1) |
 | État `on`/`off` d'une automatisation | HA 2026.12.2 | Exclusion suspendue sans BP1 actif | S20 | — |
+| Marque saisie dans les deux blueprints | — | Seule la marque réglée est exclue | S27 (`faux_positif`) | — |
 
 ## Table de décision (horloge contrôlée)
 
@@ -142,7 +143,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 
 | Scénario | Critères | Envois horodatés depuis le début du scénario (téléphone, type) | Statut des règles | Résultat |
 |---|---|---|---|---|
-| S00 Import : automatisations et exemples chargés | #35 #36 import, validation des entrées | {"bp1_stub": "on", "std": "on", "excl": "on", "1765700000000": "on", "example_standalone": "off", "example_with_object_filter": "off"} |  | testé |
+| S00 Import : automatisations et exemples chargés | #35 #36 import, validation des entrées | {"bp1_stub": "on", "std": "on", "excl": "on", "excl_mark": "on", "1765700000000": "on", "example_standalone": "off", "example_with_object_filter": "off"} |  | testé |
 | S01 Description à 3 s, sans filtre | #37 #25 délai unique | 3.0 s Pixel ring; 3.0 s iPhone ring; 3.0 s Broken ring | allowed, no match | testé |
 | S02 Fournisseur IA absent (provider_down) | #26 provider_down, mode sans IA, 8 s | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
 | S03 Doublons MQTT et priorités | #39 normale → prioritaire → doublon → normale → prioritaire | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 3.0 s Pixel critical; 3.0 s iPhone critical; 3.0 s Broken critical; 7.0 s Pixel update; 7.0 s iPhone update; 7.0 s Broken update; 10.0 s Pixel update; 10.0 s iPhone update; 10.0 s Broken update | allowed, no match | testé |
@@ -155,7 +156,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 | S10 Ordre inversé : confirmation et description avant la revue | #37 review_id nul, 404 | 2.0 s Pixel ring | allowed | testé |
 | S11 Correction tardive après la fin : retrait par appareil | #26 after_review_end, #39 retrait | 0.1 s Pixel ring; 3.0 s Pixel update; 5.0 s Pixel withdraw; 7.0 s Pixel ring | allowed | testé |
 | S12 Mode autonome : marque ignorée, jamais de retrait | #26 bp2_cases exclude_marked false | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 2.0 s Pixel update; 2.0 s iPhone update; 2.0 s Broken update | allowed, no match | testé |
-| S13 Même caméra sur deux instances | #37 deux instances, caméras homonymes | 0.0 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
+| S13 Même caméra sur deux instances, dans les deux sens (personne de l'instance b : seule l'automatisation de b envoie) | #37 deux instances, caméras homonymes | 0.0 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S14 Panne de l'API Frigate | #40 panne API, reprises bornées | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
 | S15 Charges utiles Companion | #39 tag, revue exacte, boutons | 0.2 s Pixel critical; 0.2 s iPhone critical; 0.2 s Broken critical | allowed, no match | testé |
 | S16 Jeu #26 : variantes compact et spaced | #26 bp2_cases, structure_cases | 18 bp2_cases + 8 structure_cases |  | testé |
@@ -166,6 +167,8 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 | S23 Plus de 30 revues, revue ancienne inconnue | revue : important 3 | 0.0 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S25 Script d'envoi absent | revue : M-1 | nothing sent |  | testé |
 | S26 Confirmation BP1 pendant une détection, puis promotion | revue : M-2, #37 | 2.0 s Pixel ring | allowed | testé |
+| S27 Marque personnalisée partagée avec BP1 | #41 marque faux_positif dans BP1 et BP2 | 0.2 s Pixel ring (automatisation réglée sur false_positive) ; Tablet rien (réglée sur faux_positif), même après 8 s | rejected | testé |
+| S28 Confirmation BP1 avant le message de description | #37 confirmation puis description | 2.1 s Pixel ring (à la confirmation, avant la description à 4 s) ; objet marqué : rien | allowed | testé |
 | S17 Avant redémarrage : envoi, puis attente en cours | #35 #39 conservation | 0.1 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S18 Après redémarrage | #35 #39 état conservé, aucune reprise (v1) | 3.1 s Pixel ring; 3.1 s iPhone ring; 3.1 s Broken ring | allowed, no match | testé |
 | S19 Modifier une seule règle puis recharger | #35 #36 édition, recharge | 1.2 s Pixel ring; 1.2 s iPhone ring; 1.2 s Broken ring | allowed, no match | testé |
@@ -173,7 +176,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 ## Appels à l'API simulée
 
 `calls.json` et `journal.txt` listent chaque lecture. Dernier passage :
-179 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
+203 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
 vérification du cache simulé (S21), 7 réponses en erreur attendues (404 d'une
 revue pas encore créée en S10, API coupée en S14 : 5 essais au plus, puis
 l'alerte classique à 8 s).
@@ -181,7 +184,7 @@ l'alerte classique à 8 s).
 ## Résultat
 
 Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-14) : 93
-vérifications de la table de décision et 87 vérifications de bout en bout
+vérifications de la table de décision et 95 vérifications de bout en bout
 réussies, aucune erreur dans le journal de Home Assistant hormis les échecs
 attendus des téléphones Broken (500) et NoPush (aucune action de
 notification) et de l'arrêt voulu de S25 (script d'envoi absent), conteneurs et réseau supprimés. « Testé » signifie testé dans
@@ -189,7 +192,11 @@ cet environnement isolé.
 
 Rejeu rouge de la version précédente (`BLUEPRINT=<ancienne version>
 ONLY=... tests/run_bp2.sh e2e`, et table de décision) : B7, G1, G2, V1, V2,
-S15, S22 à S26 échouent, puis passent avec la version actuelle.
+S15, S22 à S26 échouent, puis passent avec la version actuelle. Versions
+modifiées pour rejeter les nouveaux scénarios : S27 échoue si BP2 ignore la
+marque réglée (`false_positive` en dur) ou prend toute sous-étiquette pour la
+marque ; S28 si la confirmation est ignorée ou effacée par le message de
+description ; S13 si les topics ignorent le préfixe de l'instance.
 
 ## Limites
 

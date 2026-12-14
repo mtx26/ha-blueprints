@@ -29,7 +29,7 @@ frigate:
   - client_id: frigate_a
     cameras: [cam_a, cam_b, cam_c, cam_d, cam_e, "5"]
   - client_id: frigate_b
-    cameras: [cam_a]
+    cameras: [cam_a, cam_f]
 bp2_test:
   push_url: http://bp2-mock:8080/push
   phones:
