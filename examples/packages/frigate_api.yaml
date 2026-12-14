@@ -1,0 +1,27 @@
+# Frigate API access for the blueprints (one block of three commands per Frigate instance).
+# Copy into config/packages/ and enable packages in configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# Replace http://frigate.example:5000 with the internal, unauthenticated Frigate
+# port reachable from Home Assistant only (never exposed to the Internet).
+# BP1 validates event_id before calling these commands; only BP1 uses frigate_api_sub_label.
+# X-Cache-Bypass: Frigate's nginx otherwise serves JSON GET answers up to 5 s old.
+rest_command:
+  frigate_api_event:
+    url: "http://frigate.example:5000/api/events/{{ event_id }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+  frigate_api_review:
+    url: "http://frigate.example:5000/api/review/event/{{ event_id }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+  frigate_api_sub_label:
+    url: "http://frigate.example:5000/api/events/{{ event_id }}/sub_label"
+    method: post
+    content_type: application/json
+    payload: '{{ {"subLabel": sub_label | string} | to_json }}'
+    timeout: 10

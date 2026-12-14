@@ -1,0 +1,25 @@
+# Disposable Frigate 0.18.4 for `tests/run.sh real`: two synthetic test-pattern cameras, no detection.
+mqtt:
+  host: mqtt
+  topic_prefix: frigate
+  client_id: frigate
+detectors:
+  cpu1:
+    type: cpu
+record:
+  enabled: false
+cameras:
+  front:
+    ffmpeg:
+      inputs:
+        - path: testsrc=size=640x360:rate=5
+          input_args: -re -f lavfi
+          roles: [detect]
+    detect: {enabled: false, width: 640, height: 360}
+  garden:
+    ffmpeg:
+      inputs:
+        - path: testsrc=size=640x360:rate=5
+          input_args: -re -f lavfi
+          roles: [detect]
+    detect: {enabled: false, width: 640, height: 360}

@@ -1,0 +1,15 @@
+homeassistant:
+  name: BP1 test
+  time_zone: UTC
+  latitude: 0
+  longitude: 0
+  elevation: 0
+  unit_system: metric
+  packages: !include_dir_named packages
+logger:
+  default: warning
+  logs:
+    blueprints: info
+http:
+bp1_test:
+automation: !include automations.yaml

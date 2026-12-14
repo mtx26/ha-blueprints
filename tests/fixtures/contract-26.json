@@ -1,0 +1,477 @@
+{
+ "version": 4,
+ "about": "Shared #26 dataset (mtx26/netvue-bridge#26, rules of #34 and #25): the same Frigate object descriptions replayed by BP1 and BP2. Frigate 0.18.4 publishes {prefix}/tracked_object_update as {\"type\": \"description\", \"id\", \"description\", \"camera\"}, without label nor sub_label: both come from GET /api/events/{id}, whose data.description (saved before the message) is the version to judge. Only the JSON booleans true and false count; field names are case-sensitive top-level JSON keys.",
+ "providers": {
+  "compact": "the answer serialized on one line",
+  "spaced": "the same answer indented (Frigate strips leading and trailing whitespace of every provider's answer); a provider answering this way must give the same decisions"
+ },
+ "bp1_config": {
+  "mark": "false_positive",
+  "priority_accept_fields": [
+   "delivery",
+   "emergency"
+  ],
+  "priority_reject_fields": [
+   "ignore",
+   "false_alarm"
+  ]
+ },
+ "bp2_config": {
+  "priority_fields": [
+   "delivery"
+  ],
+  "exclude_marked": true
+ },
+ "priority_cases": {
+  "about": "Event label person, bp1_config lists. Absent key = field absent. Decision: accept, reject or keep (first rule that applies: an accept field is the boolean true, a reject field is the boolean true, the label field is a boolean, else keep).",
+  "rows": [
+   {
+    "answer": {
+     "description": "x",
+     "person": true,
+     "delivery": false,
+     "ignore": false
+    },
+    "decision": "accept"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": false,
+     "delivery": true,
+     "ignore": false
+    },
+    "decision": "accept"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": false,
+     "delivery": false,
+     "ignore": false
+    },
+    "decision": "reject"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": true,
+     "delivery": false,
+     "ignore": true
+    },
+    "decision": "reject"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": false,
+     "delivery": true,
+     "ignore": true
+    },
+    "decision": "accept"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "delivery": true
+    },
+    "decision": "accept"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "ignore": true
+    },
+    "decision": "reject"
+   },
+   {
+    "answer": {
+     "description": "x"
+    },
+    "decision": "keep"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": false,
+     "delivery": "true"
+    },
+    "decision": "reject",
+    "why": "a string never activates a priority"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": true,
+     "ignore": "true"
+    },
+    "decision": "accept"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": "true"
+    },
+    "decision": "keep"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": 1,
+     "delivery": 1
+    },
+    "decision": "keep"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "Person": false
+    },
+    "decision": "keep",
+    "why": "case-sensitive"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": true,
+     "mood": "calm"
+    },
+    "decision": "accept",
+    "why": "unknown fields ignored"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": "false"
+    },
+    "decision": "keep"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": null
+    },
+    "decision": "keep"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "emergency": true
+    },
+    "decision": "accept",
+    "why": "any key of the accept list"
+   },
+   {
+    "answer": {
+     "description": "x",
+     "person": true,
+     "false_alarm": true
+    },
+    "decision": "reject",
+    "why": "any key of the reject list"
+   }
+  ],
+  "same_key_in_both_lists": {
+   "bp1_config": {
+    "priority_accept_fields": [
+     "delivery"
+    ],
+    "priority_reject_fields": [
+     "delivery"
+    ]
+   },
+   "answer": {
+    "description": "x",
+    "person": false,
+    "delivery": true
+   },
+   "decision": "accept"
+  },
+  "default_config": {
+   "about": "Both lists empty (the default): only the label field counts.",
+   "rows": [
+    {
+     "answer": {
+      "description": "Dépôt",
+      "person": false,
+      "delivery": true
+     },
+     "decision": "reject"
+    },
+    {
+     "answer": {
+      "description": "x",
+      "person": true,
+      "ignore": true
+     },
+     "decision": "accept"
+    }
+   ]
+  },
+  "other_label": {
+   "label": "car",
+   "rows": [
+    {
+     "answer": {
+      "description": "x",
+      "car": false
+     },
+     "decision": "reject"
+    },
+    {
+     "answer": {
+      "description": "x",
+      "person": false
+     },
+     "decision": "keep"
+    }
+   ]
+  }
+ },
+ "structure_cases": {
+  "about": "data.description must be a JSON object holding a string description; anything else keeps BP1's state (no reading of free text). BP2 never sends raw JSON to a phone: it shows the text only for a plain sentence (not JSON, not fenced JSON) and otherwise keeps the classic alert text; never a priority.",
+  "raw": [
+   "{\"description\": \"Coupé\", \"person\": fal",
+   "```json\n{\"description\": \"Ombre\", \"person\": false}\n```",
+   "Une personne passe devant la porte.",
+   "{\"person\": false}",
+   "{\"description\": 3, \"person\": false}",
+   "true",
+   "[{\"description\": \"x\", \"person\": false}]",
+   ""
+  ],
+  "decision": "keep",
+  "bp2_text": [
+   "classic alert text",
+   "classic alert text",
+   "Une personne passe devant la porte.",
+   "classic alert text",
+   "classic alert text",
+   "classic alert text",
+   "classic alert text",
+   "classic alert text"
+  ]
+ },
+ "write_cases": {
+  "about": "Frigate writes: POST /api/events/{id}/sub_label with {\"subLabel\": ...}; GET returns sub_label. After a POST, confirm only once a GET shows the expected value (bounded retries). Decision of the owner (14/12): a rejection overwrites any other sub label (a face name, a plate) with the mark; an acceptation removes only the mark and leaves any other sub label.",
+  "rows": [
+   {
+    "decision": "reject",
+    "sub_label_before": null,
+    "action": "POST {\"subLabel\": \"false_positive\"}",
+    "after": "false_positive"
+   },
+   {
+    "decision": "reject",
+    "sub_label_before": "false_positive",
+    "action": "none",
+    "after": "false_positive"
+   },
+   {
+    "decision": "accept",
+    "sub_label_before": "false_positive",
+    "action": "POST {\"subLabel\": \"\"}",
+    "after": null
+   },
+   {
+    "decision": "accept",
+    "sub_label_before": null,
+    "action": "none",
+    "after": null
+   },
+   {
+    "decision": "keep",
+    "sub_label_before": "false_positive",
+    "action": "none",
+    "after": "false_positive"
+   },
+   {
+    "decision": "keep",
+    "sub_label_before": null,
+    "action": "none",
+    "after": null
+   },
+   {
+    "decision": "reject",
+    "sub_label_before": "Alice",
+    "action": "POST {\"subLabel\": \"false_positive\"}",
+    "after": "false_positive",
+    "why": "owner's choice: the mark wins over another label"
+   },
+   {
+    "decision": "accept",
+    "sub_label_before": "Alice",
+    "action": "none",
+    "after": "Alice"
+   },
+   {
+    "decision": "keep",
+    "sub_label_before": "Alice",
+    "action": "none",
+    "after": "Alice"
+   }
+  ]
+ },
+ "bp2_cases": {
+  "about": "BP2 with bp2_config. With exclusion it reads the Frigate mark, never the verdict; in standalone mode (exclude_marked false) it ignores marks. A priority needs the JSON boolean true in a priority field; an absent, invalid or false field excludes nothing.",
+  "rows": [
+   {
+    "answer": {
+     "description": "Passage",
+     "person": true
+    },
+    "sub_label": null,
+    "expect": "eligible, normal level"
+   },
+   {
+    "answer": {
+     "description": "Ombre",
+     "person": false
+    },
+    "sub_label": "false_positive",
+    "expect": "object skipped (marked)"
+   },
+   {
+    "answer": {
+     "description": "Ombre",
+     "person": false
+    },
+    "sub_label": "false_positive",
+    "exclude_marked": false,
+    "expect": "eligible (standalone mode ignores marks)"
+   },
+   {
+    "answer": {
+     "description": "Incertain",
+     "person": "true"
+    },
+    "sub_label": null,
+    "expect": "eligible, normal level; the string is not converted"
+   },
+   {
+    "answer": {
+     "description": "Dépôt",
+     "person": false,
+     "delivery": true
+    },
+    "sub_label": "false_positive",
+    "expect": "skipped, no priority from this object"
+   },
+   {
+    "answer": {
+     "description": "Dépôt",
+     "person": false,
+     "delivery": true
+    },
+    "sub_label": null,
+    "expect": "eligible, priority level"
+   },
+   {
+    "answer": {
+     "description": "Colis",
+     "delivery": "true"
+    },
+    "sub_label": null,
+    "expect": "eligible, normal level (string)"
+   },
+   {
+    "answer": {
+     "description": "Quelqu'un"
+    },
+    "sub_label": null,
+    "expect": "eligible, normal level"
+   },
+   {
+    "raw": "Une personne passe.",
+    "sub_label": null,
+    "expect": "eligible, text shown, normal level"
+   }
+  ]
+ },
+ "sequences": [
+  {
+   "id": "true_then_false",
+   "stored": [
+    {
+     "description": "x",
+     "person": true
+    },
+    {
+     "description": "x",
+     "person": false
+    }
+   ],
+   "bp1": "mark set after the second",
+   "bp1_confirmations": 2
+  },
+  {
+   "id": "false_then_true",
+   "stored": [
+    {
+     "description": "x",
+     "person": false
+    },
+    {
+     "description": "x",
+     "person": true
+    }
+   ],
+   "bp1": "mark set then removed",
+   "bp1_confirmations": 2
+  },
+  {
+   "id": "false_then_unknown",
+   "stored": [
+    {
+     "description": "x",
+     "person": false
+    },
+    {
+     "description": "x"
+    }
+   ],
+   "bp1": "mark kept",
+   "bp1_confirmations": 2
+  },
+  {
+   "id": "late_old_message",
+   "message": {
+    "description": "x",
+    "person": false
+   },
+   "stored": [
+    {
+     "description": "x",
+     "person": true
+    }
+   ],
+   "bp1": "judge the stored version: accept, no mark"
+  },
+  {
+   "id": "after_review_end",
+   "steps": [
+    "review end",
+    "description rejected"
+   ],
+   "bp1": "mark set and confirmed with review_id",
+   "bp2": "with exclusion on, the notification of this device is withdrawn only if every relevant object of the review for this device carries the mark and no other rule keeps it; in standalone mode nothing is withdrawn"
+  },
+  {
+   "id": "review_missing",
+   "steps": [
+    "description rejected",
+    "GET /api/review/event/{id} -> 404"
+   ],
+   "bp1": "mark set, confirmation with review_id null"
+  },
+  {
+   "id": "provider_down",
+   "steps": [
+    "review new",
+    "no description"
+   ],
+   "bp1": "nothing",
+   "bp2": "for a reachable, unmarked object, with field 5 at its default (allow unmarked objects): classic alert once the shared wait (8 s by default) runs out; no cloud fallback, no invented verdict"
+  }
+ ]
+}
