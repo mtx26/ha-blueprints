@@ -61,6 +61,7 @@ Doubles de test :
 | Capteur `template` à déclencheur, attributs restaurés | HA 2026.12.2 | État conservé au redémarrage | S17, S18 | — |
 | Script `parallel` + événement | HA 2026.12.2 | Minuterie sans bloquer la file | S02, S04, S08 | Aucune reprise après redémarrage (v1) |
 | État `on`/`off` d'une automatisation | HA 2026.12.2 | Exclusion suspendue sans BP1 actif | S20 | — |
+| Marque saisie dans les deux blueprints | — | Seule la marque réglée est exclue | S27 (`faux_positif`) | — |
 
 ## Table de décision (horloge contrôlée)
 
@@ -142,7 +143,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 
 | Scénario | Critères | Envois horodatés depuis le début du scénario (téléphone, type) | Statut des règles | Résultat |
 |---|---|---|---|---|
-| S00 Import : automatisations et exemples chargés | #35 #36 import, validation des entrées | {"bp1_stub": "on", "std": "on", "excl": "on", "1765700000000": "on", "example_standalone": "off", "example_with_object_filter": "off"} |  | testé |
+| S00 Import : automatisations et exemples chargés | #35 #36 import, validation des entrées | {"bp1_stub": "on", "std": "on", "excl": "on", "excl_mark": "on", "1765700000000": "on", "example_standalone": "off", "example_with_object_filter": "off"} |  | testé |
 | S01 Description à 3 s, sans filtre | #37 #25 délai unique | 3.0 s Pixel ring; 3.0 s iPhone ring; 3.0 s Broken ring | allowed, no match | testé |
 | S02 Fournisseur IA absent (provider_down) | #26 provider_down, mode sans IA, 8 s | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
 | S03 Doublons MQTT et priorités | #39 normale → prioritaire → doublon → normale → prioritaire | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 3.0 s Pixel critical; 3.0 s iPhone critical; 3.0 s Broken critical; 7.0 s Pixel update; 7.0 s iPhone update; 7.0 s Broken update; 10.0 s Pixel update; 10.0 s iPhone update; 10.0 s Broken update | allowed, no match | testé |
@@ -166,6 +167,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 | S23 Plus de 30 revues, revue ancienne inconnue | revue : important 3 | 0.0 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S25 Script d'envoi absent | revue : M-1 | nothing sent |  | testé |
 | S26 Confirmation BP1 pendant une détection, puis promotion | revue : M-2, #37 | 2.0 s Pixel ring | allowed | testé |
+| S27 Marque personnalisée partagée avec BP1 | #41 marque faux_positif dans BP1 et BP2 | 0.2 s Pixel ring (automatisation réglée sur false_positive) ; Tablet rien (réglée sur faux_positif), même après 8 s | rejected | testé |
 | S17 Avant redémarrage : envoi, puis attente en cours | #35 #39 conservation | 0.1 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S18 Après redémarrage | #35 #39 état conservé, aucune reprise (v1) | 3.1 s Pixel ring; 3.1 s iPhone ring; 3.1 s Broken ring | allowed, no match | testé |
 | S19 Modifier une seule règle puis recharger | #35 #36 édition, recharge | 1.2 s Pixel ring; 1.2 s iPhone ring; 1.2 s Broken ring | allowed, no match | testé |

@@ -264,6 +264,14 @@ def automations(info, edit=False):
                                      "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
                                      "rules": [rule("People", [ph["Pixel"]], objects=["person"], cooldown=0,
                                                     critical="priority")]}}},
+        # The custom mark of BP1's instance 2 automation in tests/scenarios.py, on camera cam_f only.
+        {"id": "excl_mark", "alias": "BP2 with a custom mark",
+         "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
+                           "input": {"frigate_instance": fr["frigate_b"], "exclude_false_positives": True,
+                                     "false_positive_label": "faux_positif",
+                                     "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
+                                     "rules": [rule("Mark", [ph["Tablet"]], cameras=["camera.frigate_b_cam_f"],
+                                                    objects=["person"], cooldown=0)]}}},
         # Numeric id, as the automation editor writes it; camera "5"; a phone without notify action first.
         {"id": "1765700000000", "alias": "BP2 numeric id",
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
@@ -721,6 +729,26 @@ async def s26(s):
                 "&advanced-camera-card-action.review" for b in acts),
             "reviews page set: Video button opens the camera's reviews in the card")
     s.record("r26", "excl")
+
+
+@scenario("S27", "Marque personnalisée partagée avec BP1", "#41 marque faux_positif dans BP1 et BP2")
+async def s27(s):
+    # faux_positif is what BP1 writes with false_positive_label: faux_positif (tests/scenarios.py, scope group).
+    for rid, sub_label in (("r27a", "faux_positif"), ("r27b", None)):
+        eid = "e" + rid[1:]
+        review("b", rid, "cam_f", [(eid, "person")], publish=False)
+        mark("b", eid, sub_label)
+        describe("b", eid, {"description": "Passage", "person": sub_label is None}, publish=False)
+        review("b", rid, "cam_f", [(eid, "person")])
+        confirm("b", eid, rid)
+    await s.at(10)  # past the 8 s wait
+    marked, clean = pushes("r27a", s.t0), pushes("r27b", s.t0)
+    s.check(not [p for p in marked if p["phone"] == "Tablet"] and why("r27a", "excl_mark") == ["rejected"],
+            "BP2 set to faux_positif: object marked faux_positif excluded, even after the deadline")
+    s.check([kind(p) for p in clean if p["phone"] == "Tablet"] == ["ring"], "same automation, unmarked object: sent")
+    s.check([kind(p) for p in marked if p["phone"] == "Pixel"] == ["ring"],
+            "BP2 set to false_positive (other automation): faux_positif is not its mark, sent")
+    s.record("r27a", "excl_mark")
 
 
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")

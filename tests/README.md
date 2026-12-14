@@ -52,14 +52,15 @@ Home Assistant 2026.12.2, intégration Frigate 5.16.0, Frigate 0.18.4.
 | Nom d'action modélisé (`rest_command.{{ api }}_event`) | Accepté | Tous les groupes | — |
 | Lecture fraîche de l'API Frigate | Cache nginx de 5 s sur les réponses JSON | `nginx.conf` de l'image 0.18.4 ; premier essai `real` sans l'en-tête : décisions sur des descriptions périmées ; groupe `api` vérifie l'en-tête | En-tête `X-Cache-Bypass: 1` |
 | Délai d'application du POST `sub_label` | 0,3 à 0,5 s mesurées | Groupe `real` | Relectures bornées |
-| BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | Non testé ici (BP2) | Marque saisie à la main dans BP1 et BP2 |
+| BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | S20 (BP2) | Marque saisie à la main dans BP1 et BP2 |
+| Marque configurée partagée avec BP2 | Même valeur saisie dans `false_positive_label` des deux blueprints ; BP2 n'exclut que sa marque | `scope` (BP1 écrit `faux_positif`), S27 (BP2 exclut `faux_positif`, l'automatisation réglée sur `false_positive` ne l'exclut pas) | — |
 | Persistance des exécutions en file | Aucune : arrêter l'automatisation vide la file ; un redémarrage fait de même (non rejoué) | Groupe `reload` | Aucune reprise (choix de la v1) |
 | Rendu du formulaire dans l'interface | Non testé | — | — |
 
 ## Non couvert
 
 - Import du blueprint et rendu du formulaire par l'interface de Home Assistant.
-- Détection de BP1 actif par BP2 (sélecteur d'entité côté BP2) et parcours couplé BP1 + BP2.
+- Parcours couplé avec le vrai BP1 dans le même Home Assistant que BP2 : BP2 simule BP1 par ses messages et ses marques.
 - Vraies réponses d'IA : modèle local contre fournisseur distant. Les réponses sont synthétiques (#26).
 - Revue réelle : Frigate ne crée pas de revue pour un événement manuel. La recherche de revue est testée sur le simulateur et sur le 404 réel.
 - Redémarrage réel de Home Assistant : l'arrêt de l'automatisation sert d'équivalent (groupe `reload`).
