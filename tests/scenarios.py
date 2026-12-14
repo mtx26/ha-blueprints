@@ -199,10 +199,11 @@ def answer_of(decision):
 
 
 def outcome(decision, before, mark=MARK):
-    """Write table of #34: (final sub label, POST bodies)."""
-    if before not in (None, mark):
-        return before, []
-    if decision == "reject" and before is None:
+    """Write table of #34 and the owner's decision on #34: (final sub label, POST bodies).
+
+    A rejection overwrites any other sub label with the mark; acceptance and keep never touch one.
+    """
+    if decision == "reject" and before != mark:
         return mark, [mark]
     if decision == "accept" and before == mark:
         return None, [""]
@@ -286,15 +287,14 @@ def contract_cases(broker):
                 r = evaluate(broker, label=pc["other_label"]["label"], stored=serialize(row["answer"], variant), before=before)
                 expect(r, f"other label car[{i}] {variant} before={before} -> {row['decision']}", final=final, posts=posts)
         for i, row in enumerate(CONTRACT["write_cases"]["rows"]):
-            final, posts = outcome(row["decision"], row["sub_label_before"])
-            assert final == row["after"], row  # the dataset and the write table agree
+            # The dataset's action says which POST is expected, if any.
+            posts = [json.loads(row["action"][len("POST "):])["subLabel"]] if row["action"].startswith("POST ") else []
+            assert outcome(row["decision"], row["sub_label_before"]) == (row["after"], posts), row
             log()
             r = evaluate(broker, stored=serialize(answer_of(row["decision"]), variant), before=row["sub_label_before"])
-            expect(r, f"write[{i}] {variant} {row['decision']} before={row['sub_label_before']}", final=final, posts=posts)
-            if "conflict" in row["action"]:
-                # Reported as a warning when BP1 would have marked; otherwise only in the debug log.
-                warned = any("étrangère conservée" in l["message"] for l in log())
-                check(warned == (row["decision"] == "reject"), f"write[{i}] {variant}: conflict warning only on reject", warned)
+            expect(r, f"write[{i}] {variant} {row['decision']} before={row['sub_label_before']}", final=row["after"], posts=posts)
+            warnings = [l["message"] for l in log() if l["level"] == "WARNING" and l["logger"].startswith("blueprints.")]
+            check(not warnings, f"write[{i}] {variant}: no warning", warnings)
     for i, raw in enumerate(CONTRACT["structure_cases"]["raw"]):
         for before in (None, MARK):
             r = evaluate(broker, stored=raw, before=before)
@@ -550,6 +550,13 @@ def scope_cases(broker, e1, e2):
     wait_until(lambda: any(v["attributes"].get("camera_name") == "123" for v in states("camera.").values()), 30)
     r = evaluate(broker, inst=2, camera="123", stored=reject)
     expect(r, "numeric camera name: processed, camera published as a string", final=MARK2, posts=[MARK2])
+    # Home Assistant strips rendered action data: a mark with outer spaces could never be verified.
+    log()
+    write_automations(standard_automations(e1, e2, mark2="fp "))
+    r = evaluate(broker, inst=2, camera="front", stored=reject)
+    check(r["done"] and r["reads"] == 0 and r["posts"] == [] and not r["confirmations"]
+          and any("sous-étiquette invalide" in l["message"] for l in log()),
+          "mark with outer spaces: refused, nothing read nor written", f"{r['reads']} {r['posts']}")
     for mark in ("True", "None"):
         write_automations(standard_automations(e1, e2, mark2=mark))
         r = evaluate(broker, inst=2, camera="front", stored=reject)
@@ -699,9 +706,8 @@ def real():
     describe({"description": "Passage", "person": True}, None, "accept: mark removed, verified, confirmed")
     http("POST", f"{api}/api/events/{event_id}/sub_label", {"subLabel": "Alice"})
     wait_until(lambda: frigate_sub_label(1, event_id) == "Alice", 10)
-    log()
-    describe({"description": "Ombre", "person": False}, "Alice", "foreign sub label: kept, conflict reported")
-    check(any("étrangère conservée" in l["message"] for l in log()), "conflict warning logged")
+    describe({"description": "Passage", "person": True}, "Alice", "accept with a foreign sub label: left untouched")
+    describe({"description": "Ombre", "person": False}, MARK, "reject with a foreign sub label: overwritten by the mark")
     broker.publish("frigate/tracked_object_update", {"type": "description", "id": "1797253000.000000-nope00",
                    "description": "{}", "camera": "front"})
     time.sleep(2)

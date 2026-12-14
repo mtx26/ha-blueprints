@@ -114,7 +114,8 @@ actions:
           {{ {'error': 'caméras de plusieurs instances Frigate'} }}
         {% elif not instance or config_entry_attr(instance, 'domain') != 'frigate' %}
           {{ {'error': 'instance Frigate absente ou introuvable'} }}
-        {% elif fp_label is not string or not (fp_label | trim) or fp_label | length > 100 or fp_label | is_number %}
+        {% elif fp_label is not string or not (fp_label | trim) or fp_label != fp_label | trim
+              or fp_label | length > 100 or fp_label | is_number %}
           {{ {'error': 'sous-étiquette invalide'} }}
         {% elif api is not string or not (api | regex_match('^[a-z0-9_]+$')) %}
           {{ {'error': 'nom de connexion API invalide'} }}
@@ -196,18 +197,11 @@ actions:
           {% set decision = 'inconnu' %}
         {% endif %}
         {% set current = event.sub_label or '' %}
-        {% set conflict = current not in ['', fp_label] %}
-        {% set value = fp_label if decision == 'rejeter' and current == '' else ('' if decision == 'accepter' and current == fp_label else none) %}
-        {{ {'decision': decision, 'conflict': conflict, 'write': value is not none and not conflict,
-            'value': value if value is not none else '', 'expected': current if value is none or conflict else value} }}
+        {# A rejection overwrites any other sub label (owner's decision, #34); acceptance removes only the mark. #}
+        {% set value = fp_label if decision == 'rejeter' and current != fp_label else ('' if decision == 'accepter' and current == fp_label else none) %}
+        {{ {'decision': decision, 'foreign': current not in ['', fp_label], 'write': value is not none,
+            'value': value if value is not none else '', 'expected': current if value is none else value} }}
 
-  - if: "{{ plan.conflict and (debug or plan.decision == 'rejeter') }}"
-    then:
-      - action: system_log.write
-        data:
-          level: "{{ 'warning' if plan.decision == 'rejeter' else 'info' }}"
-          logger: "{{ log_name }}"
-          message: "Objet {{ msg.id }} ({{ event.camera }}) : sous-étiquette étrangère conservée, aucune écriture."
   - if: "{{ debug }}"
     then:
       - action: system_log.write
@@ -216,7 +210,8 @@ actions:
           logger: "{{ log_name }}"
           message: >-
             Objet {{ msg.id }} ({{ event.camera }}, {{ event.label }}) : décision {{ plan.decision }},
-            écriture {{ ('retrait' if plan.value == '' else 'marque') if plan.write else 'aucune' }}.
+            écriture {{ ('retrait' if plan.value == '' else 'marque') if plan.write else 'aucune' }}{{
+            (', sous-étiquette étrangère ' ~ ('remplacée' if plan.write else 'laissée')) if plan.foreign else '' }}.
 
   - if: "{{ plan.write }}"
     then:
