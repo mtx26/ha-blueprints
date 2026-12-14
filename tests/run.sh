@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Replays the BP1 scenarios in a disposable Home Assistant with Mosquitto and two
 # simulated Frigate 0.18.4 APIs, on an internal Docker network with no published port.
-# Usage: tests/run.sh [contract|api|scope|consumer|outage]   (needs Docker; downloads two pinned files once)
+# Usage: tests/run.sh [contract,api,scope,consumer,reload|outage]   (needs Docker; downloads two pinned files once)
 #        tests/run.sh real   same environment with a disposable Frigate 0.18.4 instead of the simulations
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HA_IMAGE=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.12.2}
-MQTT_IMAGE=${MQTT_IMAGE:-eclipse-mosquitto:latest}
+MQTT_IMAGE=${MQTT_IMAGE:-eclipse-mosquitto:2.1.2@sha256:6f8d8a947c506f8a2290ec65cd4bd2bc7cb4d43fb5f6271f861cb013e2ef9797}
 FRIGATE_IMAGE=${FRIGATE_IMAGE:-ghcr.io/blakeblackshear/frigate:0.18.4}
 CACHE=${BP1_CACHE:-$ROOT/tests/.cache}
 FRIGATE_HASS_URL=https://github.com/blakeblackshear/frigate-hass-integration/archive/refs/tags/v5.16.0.tar.gz
