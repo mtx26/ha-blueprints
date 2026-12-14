@@ -64,7 +64,7 @@ Settings outside the 37 fields, required by HA's limits: `bp1_automation`
 (optional BP1 automation: while it is not `on`, the exclusion pauses),
 `api_connection` (prefix of the instance's REST commands, `frigate_api`, as in
 BP1), `false_positive_label` (BP1's mark, `false_positive`) and `review_url`
-(a page you allow that plays a review, for the Video button).
+(the camera's reviews page, for the Video button).
 
 ### Rules (fields 8 to 37)
 
@@ -149,8 +149,16 @@ making the others ring again.
 
 **Touch and buttons**: touching opens the exact review's preview, served by
 HA's Frigate integration. The Video button exists only when `review_url` is
-set: it opens that page, which plays the exact review (the coming gallery,
-#33). Otherwise there is no Video button: HA serves a review's video
+set. With Advanced Camera Card, unchanged:
+
+```text
+/lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
+```
+
+This page opens the **camera's latest review**, not always the notified one
+when more activity followed. The card's cameras need `id: <Frigate name>`
+(`{camera}` is the camera's name in Frigate). It is a relative path: it opens
+in the app, with its session. Otherwise there is no Video button: HA serves a review's video
 (`/api/frigate/<client_id>/vod/...`) only to a logged-in user, and an object's
 clip is never offered instead. The Live button opens the camera
 (`entity_id:camera.x`). The `tag` is short and stable

@@ -111,11 +111,13 @@ blueprint:
           selector:
             text: {}
         review_url:
-          name: Page that plays a review
+          name: Page of the camera's reviews
           description: >-
-            Opened by the Video button: a page you allow that plays the exact
-            review. Empty: no Video button (Home Assistant serves no review
-            video without a login). Placeholders {review_id}, {camera},
+            Opened by the Video button, a relative path opened in the app. With
+            Advanced Camera Card (camera id = Frigate camera name):
+            /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
+            opens the camera's latest review, not always the notified one.
+            Empty: no Video button. Placeholders {camera}, {review_id},
             {client_id}.
           default: ""
           selector:
@@ -315,7 +317,7 @@ blueprint:
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
-                  label: Video button (needs the page that plays a review)
+                  label: "Video button (needs the reviews page, e.g. /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review)"
                   default: true
                   selector:
                     boolean: {}
@@ -698,7 +700,7 @@ actions:
             {%- set preview = '/api/frigate/' ~ client_id ~ '/notifications/' ~ rid ~ '/review_preview.gif' -%}
             {%- set live = 'entity_id:' ~ cams[cam] -%}
             {%- set tap = {'review': preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
-            {#- The exact review only, never an object's clip; HA's /vod/ needs a login. -#}
+            {#- The reviews page the user set, never an object's clip; HA's /vod/ needs a login. -#}
             {%- set video = review_url | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
             {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and r.get('video_button', true) else [])
                               + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}

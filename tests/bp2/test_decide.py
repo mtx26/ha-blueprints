@@ -302,10 +302,11 @@ async def main():
     data = d["actions"][0]["data"]["data"]
     check("V1", [b["title"] for b in data["actions"]] == ["Live"] and data["url"].endswith("/notifications/r1/review_preview.gif"),
           "no review page: no Video button, touch opens the review's preview", d)
-    d = env.decide([nowait1], review(), {"e1": event()}, t0, review_url="https://gallery.example/r/{review_id}?c={camera}")
+    d = env.decide([nowait1], review(), {"e1": event()}, t0, review_url="/lovelace/cameras?advanced-camera-card-action.camera_select={camera}"
+                   "&advanced-camera-card-action.review")
     data = d["actions"][0]["data"]["data"]
-    check("V2", data["actions"][0] == {"action": "URI", "title": "Video", "uri": "https://gallery.example/r/r1?c=cam_a"}
-          and data["url"].endswith("/notifications/r1/review_preview.gif"), "review page: Video opens the exact review", d)
+    check("V2", data["actions"][0] == {"action": "URI", "title": "Video", "uri": "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a&advanced-camera-card-action.review"}
+          and data["url"].endswith("/notifications/r1/review_preview.gif"), "reviews page: Video opens the camera's reviews in the card", d)
     d = env.decide([nowait1], review(), {"e1": event()}, t0)
     check("G1", d["actions"][0]["data"]["data"]["tag"] == "frigate-" + "01entryfrigate"[-8:] + "-r1", "short tag: last 8 of the instance", d)
     long_rid = "1765700000.123456-" + "x" * 46

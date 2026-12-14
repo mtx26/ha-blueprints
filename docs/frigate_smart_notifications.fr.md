@@ -67,8 +67,8 @@ Réglages hors des 37 champs, imposés par les limites de HA :
 `bp1_automation` (automatisation BP1 facultative : tant qu'elle n'est pas
 `on`, l'exclusion est suspendue), `api_connection` (préfixe des commandes
 REST de l'instance, `frigate_api`, comme dans BP1), `false_positive_label`
-(marque de BP1, `false_positive`) et `review_url` (page autorisée qui lit
-une revue, pour le bouton Vidéo).
+(marque de BP1, `false_positive`) et `review_url` (page des revues de la
+caméra, pour le bouton Vidéo).
 
 ### Règles (champs 8 à 37)
 
@@ -157,8 +157,17 @@ push, désactivé) échoue seul, dans le journal, sans faire resonner les autres
 
 **Clic et boutons** : le clic ouvre l'aperçu de la revue exacte, servi par
 l'intégration Frigate de HA. Le bouton Vidéo n'existe que si `review_url` est
-renseigné : il ouvre cette page, qui lit la revue exacte (la future galerie,
-#33). Sinon, aucun bouton Vidéo : HA ne sert la vidéo d'une revue
+renseigné. Avec Advanced Camera Card, sans modifier la carte :
+
+```text
+/lovelace/<tableau>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
+```
+
+Cette page ouvre la **dernière revue de la caméra**, qui n'est pas forcément
+celle de la notification si une activité a suivi. Les caméras de la carte
+doivent avoir `id: <nom Frigate>` (`{camera}` est le nom de la caméra dans
+Frigate). C'est un chemin relatif : il s'ouvre dans l'application, avec sa
+session. Sinon, aucun bouton Vidéo : HA ne sert la vidéo d'une revue
 (`/api/frigate/<client_id>/vod/...`) qu'à un utilisateur connecté, et le clip
 d'un objet n'est jamais proposé à la place. Le bouton Direct ouvre la caméra
 (`entity_id:camera.x`). Le `tag` est court et stable

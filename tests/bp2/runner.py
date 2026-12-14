@@ -260,7 +260,7 @@ def automations(info, edit=False):
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
                            "input": {"frigate_instance": fr["frigate_b"], "exclude_false_positives": True,
                                      "bp1_automation": "automation.bp1_stub",
-                                     "review_url": "/local/gallery.html?review={review_id}&camera={camera}",
+                                     "review_url": "/lovelace/cameras?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review",
                                      "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
                                      "rules": [rule("People", [ph["Pixel"]], objects=["person"], cooldown=0,
                                                     critical="priority")]}}},
@@ -717,8 +717,9 @@ async def s26(s):
     got = pushes("r26", s.t0)
     s.check(len(got) == 1 and s.t(got[0]["t"]) < 4, "confirmation kept: sent at the promotion, not at 8 s")
     acts = got[0]["data"].get("actions", []) if got else []
-    s.check(any(b["title"] == "Video" and b["uri"] == "/local/gallery.html?review=r26&camera=cam_a" for b in acts),
-            "review page set: Video button opens that exact review")
+    s.check(any(b["title"] == "Video" and b["uri"] == "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a"
+                "&advanced-camera-card-action.review" for b in acts),
+            "reviews page set: Video button opens the camera's reviews in the card")
     s.record("r26", "excl")
 
 
