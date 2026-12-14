@@ -9,6 +9,7 @@ the output directory.
 """
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -262,6 +263,12 @@ def automations(info, edit=False):
                                      "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
                                      "rules": [rule("People", [ph["Pixel"]], objects=["person"], cooldown=0,
                                                     critical="priority")]}}},
+        # Numeric id, as the automation editor writes it; camera "5"; a phone without notify action first.
+        {"id": "1765700000000", "alias": "BP2 numeric id",
+         "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
+                           "input": {"frigate_instance": fr["frigate_a"],
+                                     "rules": [rule("Num", [ph["NoPush"], ph["Pixel"]], cameras=[a("5"), a("cam_e")],
+                                                    objects=["person"], cooldown=0)]}}},
     ]
 
 
@@ -289,6 +296,7 @@ async def load_automations(edit=False):
 async def store_shift(auto, rid, seconds):
     """Moves a review's notification times into the past: the controlled clock of the delays."""
     store = STATE["store"]
+    auto = f"id_{auto}"  # the blueprint's state key
     value = json.loads(json.dumps(store[auto]))
     review_ = value["reviews"][rid]
     review_["sent"] = {k: v - seconds for k, v in review_["sent"].items()}
@@ -313,7 +321,10 @@ def scenario(sid, title, criteria):
 async def s00(s):
     await cmd(info=True)
     autos = STATE["info"]["automations"]
-    s.check(autos.get("std") == "on" and autos.get("excl") == "on", "both test automations loaded and on")
+    s.check(autos.get("std") == "on" and autos.get("excl") == "on" and autos.get("1765700000000") == "on",
+            "test automations loaded and on")
+    s.check("mobile_app_nopush" not in STATE["info"]["services"]
+            and "mobile_app_pixel" in STATE["info"]["services"], "NoPush has no notify action")
     s.check(autos.get("example_standalone") == "off" and autos.get("example_with_object_filter") == "off",
             "documented examples pass the input validation")
     ROWS.append({"id": s.sid, "title": s.title, "criteria": s.criteria, "pushes": json.dumps(autos),
@@ -547,8 +558,9 @@ async def s15(s):
         s.check("/notifications/r15/review_preview.gif" in d["url"] and d["url"] == d["clickAction"],
                 "touch opens the exact review, not an object clip")
         s.check(d["image"].endswith("/notifications/e15b/snapshot.jpg"), "image of the priority object")
-        s.check(d["actions"][0]["uri"].startswith("/api/frigate/frigate_a/vod/cam_a/start/")
-                and d["actions"][1]["uri"] == "entity_id:camera.frigate_a_cam_a", "video of the review, live")
+        # NotificationsProxyView (integration 5.16.0) serves .../clip.mp4 without login; /vod/ needs one.
+        s.check(d["actions"][0]["uri"] == "/api/frigate/frigate_a/notifications/e15b/cam_a/clip.mp4"
+                and d["actions"][1]["uri"] == "entity_id:camera.frigate_a_cam_a", "clip of the shown object, live")
         s.check(d["push"]["interruption-level"] == "critical", "critical for a priority (rule setting)")
     with open(f"{OUT}/payloads.json", "w") as f:
         json.dump([q for q in PUSHES if q["data"].get("tag", "").endswith(("-r15", "-r03", "-r11"))], f,
@@ -630,6 +642,57 @@ async def s21(s):
                  "why": None, "note": "", "ok": s.ok})
 
 
+async def numeric(s, rid, cam):
+    """Automation with a numeric id; NoPush (no notify action) comes before Pixel."""
+    review("a", rid, cam, [(f"e{rid}", "person")])
+    describe("a", f"e{rid}", {"description": "Passage"})
+    await s.at(3)
+    review("a", rid, cam, [(f"e{rid}", "person")], kind="update")
+    await s.at(6)
+    pixel = [kind(p) for p in pushes(rid, s.t0) if p["phone"] == "Pixel"]
+    s.check(pixel == ["ring"], f"Pixel served once despite NoPush before it ({pixel})")
+    kept = ((STATE["store"] or {}).get("id_1765700000000") or {}).get("reviews", {}).get(rid) or {}
+    s.check(set(kept.get("phones", {})) == {STATE["info"]["phones"]["NoPush"], STATE["info"]["phones"]["Pixel"]},
+            "state kept under a non-numeric key, both phones recorded")
+    s.record(rid, "1765700000000")
+
+
+@scenario("S22", "Id numérique, téléphone sans notify", "revue : bloquant 1, important 4")
+async def s22(s):
+    await numeric(s, "r22", "cam_e")
+
+
+@scenario("S24", "Caméra nommée « 5 »", "revue : mineur, noms de caméra numériques")
+async def s24(s):
+    await numeric(s, "r24", "5")
+
+
+@scenario("S23", "Plus de 30 revues, revue ancienne inconnue", "revue : important 3")
+async def s23(s):
+    review("a", "r23", "cam_b", [("e23", "person")])
+    describe("a", "e23", {"description": "Passage"})
+    await s.at(2)
+    for i in range(31):  # alerts no rule takes (dog): kept, never notified
+        review("a", f"r23d{i:02}", "cam_b", [(f"e23d{i:02}", "dog")])
+        await asyncio.sleep(0.2)
+    # Any key ending in std: a red replay of an older version keys the state "std".
+    std = lambda: next((v for k, v in (STATE["store"] or {}).items() if k.endswith("std")), {}).get("reviews", {})
+    await until(lambda: "r23d30" in std(), 30, "dogs kept")
+    reviews = std()
+    size = len(json.dumps(STATE["store"]))
+    s.check(len(reviews) <= 30 and "r23" in reviews,
+            f"{len(reviews)} reviews kept, the notified one among them (whole state {size} bytes)")
+    review("a", "r23", "cam_b", [("e23", "person")], kind="update")
+    await asyncio.sleep(3)
+    s.check(loud("r23", s.t0).count("ring") == 3, "no second ring after 31 newer reviews")
+    review("a", "r23old", "cam_b", [("e23old", "person")], publish=False)
+    describe("a", "e23old", {"description": "Passage"}, publish=False)
+    review("a", "r23old", "cam_b", [], kind="end", end=now() - 600)
+    await asyncio.sleep(3)
+    s.check(pushes("r23old", s.t0) == [], "a review over for 10 min and never seen: not notified late")
+    s.record("r23")
+
+
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")
 async def s17(s):
     review("a", "r17a", "cam_a", [("e17a", "person")])
@@ -682,7 +745,10 @@ async def restart_home_assistant():
 
 
 async def run():
+    only = [x for x in os.environ.get("ONLY", "").split(",") if x]
     for sid, title, criteria, fn in SCENARIOS:
+        if only and sid not in only:
+            continue
         if sid == "S18":
             await restart_home_assistant()
         print(f"== {sid} {title} [{criteria}]", flush=True)

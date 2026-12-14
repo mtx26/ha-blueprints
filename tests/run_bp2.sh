@@ -35,41 +35,25 @@ trap cleanup EXIT
 C=$WORK/config
 cp -r "$REPO/tests/bp2/config" "$C"
 mkdir -p "$C/blueprints/automation/mtx26" "$C/packages"
-cp "$REPO/blueprints/automation/frigate_smart_notifications.yaml" "$C/blueprints/automation/mtx26/"
-# The packages, pointed at the simulated Frigate API of each instance; the
-# frigate_api_review command stands for the object filter blueprint's shared
-# examples/packages/frigate_api.yaml (same name, URL and header).
-sed 's#http://frigate.example:5000/api/#http://bp2-mock:8080/a/api/#' \
-  "$REPO/examples/packages/frigate_smart_notifications.yaml" > "$C/packages/frigate_smart_notifications.yaml"
-cat > "$C/packages/frigate_api.yaml" <<'YAML'
-rest_command:
-  frigate_api_review:
-    url: "http://bp2-mock:8080/a/api/review/event/{{ event_id }}"
-    method: get
-    headers: {X-Cache-Bypass: "1"}
-    timeout: 10
-  frigate_b_api_review:
-    url: "http://bp2-mock:8080/b/api/review/event/{{ event_id }}"
-    method: get
-    headers: {X-Cache-Bypass: "1"}
-    timeout: 10
-  frigate_b_api_review_id:
-    url: "http://bp2-mock:8080/b/api/review/{{ review_id }}"
-    method: get
-    headers: {X-Cache-Bypass: "1"}
-    timeout: 10
-  frigate_b_api_events:
-    url: "http://bp2-mock:8080/b/api/event_ids?ids={{ ids }}"
-    method: get
-    headers: {X-Cache-Bypass: "1"}
-    timeout: 10
-YAML
+# BLUEPRINT: another version to replay (a red run before a fix); ONLY: scenarios to run, S01,S02.
+cp "${BLUEPRINT:-$REPO/blueprints/automation/frigate_smart_notifications.yaml}" \
+  "$C/blueprints/automation/mtx26/frigate_smart_notifications.yaml"
+# The documented packages, pointed at the simulated Frigate API: instance a
+# with the shared frigate_api.yaml and BP2's package, instance b with the
+# second instance example (prefix frigate_garage_api renamed frigate_b_api).
+A='s#http://frigate.example:5000/api/#http://bp2-mock:8080/a/api/#'
+sed "$A" "$REPO/examples/packages/frigate_api.yaml" > "$C/packages/frigate_api.yaml"
+sed "$A" "$REPO/examples/packages/frigate_smart_notifications.yaml" > "$C/packages/frigate_smart_notifications.yaml"
+sed 's#http://frigate.example:5000/api/#http://bp2-mock:8080/b/api/#; s#frigate_api_#frigate_b_api_#' \
+  "$REPO/examples/packages/frigate_api.yaml" > "$C/packages/frigate_b.yaml"
+sed 's#http://frigate-garage.example:5000/api/#http://bp2-mock:8080/b/api/#; s#frigate_garage_api_#frigate_b_api_#' \
+  "$REPO/examples/frigate_smart_notifications/second_instance_package.yaml" > "$C/packages/frigate_b_bp2.yaml"
 
 docker network create --internal "$P" >/dev/null
 docker run -d --name "$P-mqtt" --network "$P" --network-alias bp2-mqtt \
   -v "$REPO/tests/bp2/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" "$MQTT_IMAGE" >/dev/null
 docker run -d --name "$P-mock" --network "$P" --network-alias bp2-mock --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -v "$REPO/tests:/tests:ro" -v "$REPO/examples:/examples:ro" -v "$C:/config" -v "$OUT:/out" \
+  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e ONLY="${ONLY:-}" -v "$REPO/tests:/tests:ro" -v "$REPO/examples:/examples:ro" -v "$C:/config" -v "$OUT:/out" \
   --entrypoint python "$HA_IMAGE" -u /tests/bp2/runner.py /out >/dev/null
 # Restarted by Docker when Home Assistant restarts itself (exit code 100).
 docker run -d --name "$P-ha" --network "$P" --restart on-failure:3 --user "$(id -u):$(id -g)" \
@@ -81,6 +65,6 @@ docker logs -f "$P-mock" &
 code=$(docker wait "$P-mock")
 wait || true
 echo "### Home Assistant errors"
-docker logs "$P-ha" 2>&1 | grep -E "ERROR|Error rendering|Invalid|Traceback" | grep -v "Error sending notification to Broken" || echo "none"
+docker logs "$P-ha" 2>&1 | grep -E "ERROR|Error rendering|Invalid|Traceback" | grep -v -E "Error sending notification to Broken|notify.mobile_app_nopush" || echo "none"
 echo "Results in $OUT (rows.json, calls.json, pushes.json, payloads.json, home-assistant.log)"
 exit "$code"

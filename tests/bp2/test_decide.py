@@ -163,6 +163,17 @@ async def main():
     d = env.decide([main_rule], rv, {}, t0 + 8, exclusion=True, api_ok=False)
     check("B6", kinds(d) == ["send"] and d["why"] == ["allowed"], "API answer missing: not a rejection", d)
     row("B6", "8 s", "filtre actif, réponse API absente (objet absent)", d, "jamais un rejet ; champ 5")
+    nowait = rule("NoWait", objects=["person"], cooldown=0, wait_for_ai=False)
+    rv = apply(None, env.decide([nowait], review(), {}, t0, exclusion=True, api_ok=False, evaluated={"e1": t0}))
+    rv = dict(rv, retries=3)  # API retries used up: only the deadline can wake the review
+    d = env.decide([nowait], rv, {}, t0 + 3, exclusion=True, api_ok=False, evaluated={"e1": t0})
+    check("B7", d["why"] == ["held"] and d["timer"] == t0 + 8,
+          "API down, retries used up, confirmed, no AI wait: held, timer at the deadline", d)
+    row("B7", "3 s", "filtre actif, API coupée (essais épuisés), confirmation reçue, sans attente IA", d,
+        "suspendu, minuterie à 8 s")
+    d = env.decide([nowait], rv, {}, t0 + 8, exclusion=True, api_ok=False, evaluated={"e1": t0})
+    check("B8", kinds(d) == ["send"], "at the deadline: field 5 decides (send)", d)
+    row("B8", "8 s", "même revue à l'échéance", d, "envoi (champ 5)")
 
     # ------------------------------------------------ delay shared by cameras
     delay = rule("Delay", objects=["person"], cooldown=10, wait_for_ai=False)
@@ -278,6 +289,13 @@ async def main():
     d = env.decide([nophone, allowed], review(), {"e1": event()}, at("2026-12-11 12:00"))
     check("R6", d["why"] == ["no phone", "allowed"] and kinds(d) == ["send"], "a rule without phone sends nothing", d)
     row("R6", "vendredi", "règle sans téléphone (`devices: []`) + règle autorisée", d, "statut no phone, envoi par l'autre")
+    plain = rule("Plain", objects=["person"], cooldown=0, title="Plain", priority_fields=[])
+    urgent = rule("Urgent", objects=["person"], cooldown=0, title="Urgent", priority_fields=["delivery"])
+    d = env.decide([plain, urgent], review(), {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
+    a = next((a for a in d["actions"] if a["device"] == PIXEL), {})
+    check("R7", a.get("level") == "priority" and a["data"]["title"] == "Urgent",
+          "two rules, two levels, one phone: the higher level and its rule win", d)
+    row("R7", "0 s", "règle normale en premier + règle prioritaire, même téléphone", d, "niveau prioritaire, contenu de la règle prioritaire")
     # YAML 1.1 reads an unquoted 22:00:00 as 79200 seconds.
     night = rule("Night", objects=["person"], cooldown=0, wait_for_ai=False, start_time=79200, end_time=25200)
     d = env.decide([night], review(), {"e1": event()}, at("2026-12-11 23:00"))

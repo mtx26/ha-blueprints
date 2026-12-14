@@ -27,7 +27,7 @@ person:
     device_trackers: [device_tracker.bob]
 frigate:
   - client_id: frigate_a
-    cameras: [cam_a, cam_b, cam_c, cam_d]
+    cameras: [cam_a, cam_b, cam_c, cam_d, cam_e, "5"]
   - client_id: frigate_b
     cameras: [cam_a]
 bp2_test:
@@ -37,4 +37,5 @@ bp2_test:
     - {name: iPhone, os: iOS}
     - {name: Tablet, os: Android}
     - {name: Broken, os: Android}
+    - {name: NoPush, os: Android, push: false}
 automation: !include automations.yaml

@@ -31,7 +31,9 @@ async def async_setup(hass, config):
                 continue
             apple = phone["os"] == "iOS"
             await hass.config_entries.flow.async_init("mobile_app", context={"source": "registration"}, data={
-                "app_data": {"push_token": f"token-{phone['name']}", "push_url": push_url},
+                # Without push data mobile_app registers no notify action for the phone.
+                "app_data": {"push_token": f"token-{phone['name']}", "push_url": push_url}
+                if phone.get("push", True) else {},
                 "app_id": "io.robbie.HomeAssistant" if apple else "io.homeassistant.companion.android",
                 "app_name": "Home Assistant", "app_version": "2026.12", "device_name": phone["name"],
                 "manufacturer": "Apple" if apple else "Google", "model": "test", "os_name": phone["os"],
