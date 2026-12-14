@@ -24,7 +24,8 @@ writes no label in Frigate and never calls an AI provider.
     notifications' state kept across restarts
     (`sensor.frigate_smart_notifications`) and a timer that wakes the
     automation up without holding its queue
-    (`script.frigate_smart_notifications_timer`).
+    (`script.frigate_smart_notifications_timer`), the send script
+    (`script.frigate_smart_notifications_send`) and the history exclusion.
 
   Copy them to `<config>/packages/`, enable packages in `configuration.yaml`,
   replace `http://frigate.example:5000` with Frigate's internal address (port
@@ -38,14 +39,9 @@ writes no label in Frigate and never calls an AI provider.
   The reads send `X-Cache-Bypass: 1`: without it, Frigate 0.18.4's nginx
   serves JSON answers up to 5 s old (stale mark or description).
 
-Optional: keep the state sensor and its events out of the history.
-
-```yaml
-recorder:
-  exclude:
-    entities: [sensor.frigate_smart_notifications]
-    event_types: [frigate_smart_notifications_store, frigate_smart_notifications_timer]
-```
+The package also keeps the state sensor and its events out of the history
+(`recorder: exclude:`, merged with your configuration): the state is larger
+than the history accepts, and the sensor keeps it itself.
 
 ## Configuration
 
@@ -108,7 +104,11 @@ Examples: [`examples/frigate_smart_notifications/`](../examples/frigate_smart_no
 **Messages read**: `{prefix}/reviews` (reviews), `{prefix}/tracked_object_update`
 (AI descriptions) and, with the exclusion, `{prefix}/blueprints/objects/evaluated`
 (BP1's confirmations). They may come in any order. Each message reads the
-review and its objects from the API (`/api/event_ids`), once for every rule.
+review's objects from the API (`/api/event_ids`), once for every rule. The
+review itself is read (`/api/review/...`) only while the automation does not
+know it yet. A review no rule concerns is not kept; an unknown review over
+for more than a minute is never notified. Beyond 30 kept reviews, the ones
+never notified go first.
 
 **Wait**: the first time a rule concerns a review, one deadline (8 s) is set.
 The rule waits for its objects' description (`wait_for_ai`) and BP1's
@@ -133,7 +133,10 @@ them according to fields 24 to 26. The critical sound bypasses no filter.
 **Per phone**: the highest level among the allowed rules; the content of the
 first allowed rule at that level, in the form's order; the critical sound if
 an allowed rule asks for it. One notification per instance, review and phone
-(same `tag`).
+(same `tag`). Each send runs in its own script
+(`script.frigate_smart_notifications_send`), after the state is saved: a phone
+without a notify action (no push, disabled) fails alone, in the log, without
+making the others ring again.
 
 | Transition | Result |
 |---|---|
@@ -145,19 +148,25 @@ an allowed rule asks for it. One notification per instance, review and phone
 | Mark removed afterwards | Examined again, sent again |
 
 **Touch and buttons**: the exact review (preview served by HA's Frigate
-integration, or `review_url`), the video of the review's time range
-(`/api/frigate/<client_id>/vod/<camera>/start/<start>/end/<end>/index.m3u8`)
-and the live view (`entity_id:camera.x`). Never an object's clip.
+integration, or `review_url`), the Video button and the live view
+(`entity_id:camera.x`). The Video button opens the clip of the object shown
+(`/api/frigate/<client_id>/notifications/<object>/<camera>/clip.mp4`): the
+only video the notification proxy of integration 5.16.0 serves without a
+login, while its expiration option allows it. The video of the review's whole
+time range (`/api/frigate/<client_id>/vod/...`) needs a HA login: a phone
+opening it outside the app cannot reach it.
 
-## Defaults to confirm
+## Defaults
 
 | Question | Default | Other options |
 |---|---|---|
 | Start of the delay between notifications | The rule's first effective send for a review; neither updates nor later detections extend it; a withdrawn review (all marked) does not count | Last detection (the Netvue integration's behaviour) |
-| Two rules at the same level | Content of the first in the form's order; critical sound if an allowed rule asks for it | Merge the contents |
-| Second priority rise | One priority ring per review and phone; then quiet updates | Ring at each rise |
+| Two rules at the same level | Content of the rule inserted first, in the form's order; critical sound if an allowed rule asks for it | Merge the contents |
+| Second priority rise | One priority ring per review and phone; then quiet updates. Field 27 off: no second ring | Ring at each rise |
 | Days and midnight | The day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00) | Current calendar day |
-| Unknown presence | A person unavailable is not in the zone | Count them present |
+| Unknown presence | A person unavailable is not in the zone: with "all present", they block the send | Count them present |
+| API down with the exclusion | With no answer or confirmation at the deadline, field 5 decides: `allow_unmarked` (default) sends the alert of an object whose mark is unknown | `suspend`: nothing is sent without a confirmation or an answer (strict) |
+| Review not there yet (404) | Wait for the review's message, which makes it known | Read the API again apart |
 
 ## Limits
 
@@ -179,4 +188,7 @@ and the live view (`entity_id:camera.x`). Never an object's clip.
   progress is dropped. The kept state only prevents ringing twice; the
   review's next message (update, end) handles it again.
 - Real Android and iOS not tested: replacement, withdrawal, critical sound,
-  opening the authenticated video and `entity_id:` remain to check on devices.
+  opening the clip and `entity_id:` remain to check on devices.
+- Android, to check: after the notification is swiped away, a quiet update
+  (`alert_once`) creates a new notification that may ring. Untested
+  hypothesis; turning field 3 off avoids it.

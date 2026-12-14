@@ -25,7 +25,9 @@ n'appelle jamais de fournisseur IA.
     l'état des notifications conservé au redémarrage
     (`sensor.frigate_smart_notifications`) et une minuterie qui réveille
     l'automatisation sans bloquer sa file
-    (`script.frigate_smart_notifications_timer`).
+    (`script.frigate_smart_notifications_timer`), le script d'envoi
+    (`script.frigate_smart_notifications_send`) et l'exclusion de
+    l'historique.
 
   Les copier dans `<config>/packages/`, activer les paquets dans
   `configuration.yaml`, remplacer `http://frigate.example:5000` par l'adresse
@@ -40,14 +42,9 @@ n'appelle jamais de fournisseur IA.
   Frigate 0.18.4 renvoie des réponses JSON vieilles de 5 s au plus (marque ou
   description périmée).
 
-Facultatif : exclure le capteur d'état et ses événements de l'historique.
-
-```yaml
-recorder:
-  exclude:
-    entities: [sensor.frigate_smart_notifications]
-    event_types: [frigate_smart_notifications_store, frigate_smart_notifications_timer]
-```
+Le paquet exclut aussi de l'historique le capteur d'état et ses événements
+(`recorder: exclude:`, fusionné avec votre configuration) : l'état dépasse la
+taille que l'historique accepte, et il est conservé par le capteur lui-même.
 
 ## Configuration
 
@@ -110,8 +107,12 @@ Exemples : [`examples/frigate_smart_notifications/`](../examples/frigate_smart_n
 **Messages lus** : `{préfixe}/reviews` (revues), `{préfixe}/tracked_object_update`
 (descriptions IA) et, si l'exclusion est active,
 `{préfixe}/blueprints/objects/evaluated` (confirmations de BP1). Ils peuvent
-arriver dans n'importe quel ordre. Chaque message relit la revue et ses
-objets dans l'API (`/api/event_ids`), une fois pour toutes les règles.
+arriver dans n'importe quel ordre. Chaque message relit les objets de la
+revue dans l'API (`/api/event_ids`), une fois pour toutes les règles. La revue
+elle-même n'est lue (`/api/review/...`) que si l'automatisation ne la connaît
+pas encore. Une revue qu'aucune règle ne concerne n'est pas conservée ; une
+revue inconnue terminée depuis plus d'une minute n'est jamais notifiée.
+Au-delà de 30 revues gardées, les revues jamais notifiées partent d'abord.
 
 **Attente** : au premier traitement d'une revue qu'une règle concerne, une
 seule échéance (8 s) est fixée. La règle attend la description de ses objets
@@ -139,7 +140,10 @@ filtre.
 **Par téléphone** : le niveau le plus élevé parmi les règles autorisées ; le
 contenu de la première règle autorisée à ce niveau, dans l'ordre du
 formulaire ; le son critique si une règle autorisée le demande. Une
-notification par instance, revue et téléphone (même `tag`).
+notification par instance, revue et téléphone (même `tag`). Chaque envoi part
+dans un script à part (`script.frigate_smart_notifications_send`), après
+l'enregistrement de l'état : un téléphone sans action de notification (sans
+push, désactivé) échoue seul, dans le journal, sans faire resonner les autres.
 
 | Transition | Résultat |
 |---|---|
@@ -151,19 +155,26 @@ notification par instance, revue et téléphone (même `tag`).
 | Marque retirée ensuite | Nouvel examen, nouvel envoi |
 
 **Clic et boutons** : la revue exacte (aperçu servi par l'intégration Frigate
-de HA, ou `review_url`), la vidéo de la plage de la revue
-(`/api/frigate/<client_id>/vod/<caméra>/start/<début>/end/<fin>/index.m3u8`)
-et le direct (`entity_id:camera.x`). Jamais le clip d'un objet.
+de HA, ou `review_url`), le bouton Vidéo et le direct (`entity_id:camera.x`).
+Le bouton Vidéo ouvre le clip de l'objet affiché
+(`/api/frigate/<client_id>/notifications/<objet>/<caméra>/clip.mp4`) : c'est
+la seule vidéo que le relais de notifications de l'intégration 5.16.0 sert
+sans connexion, tant que son option d'expiration le permet. La vidéo de toute
+la plage de la revue (`/api/frigate/<client_id>/vod/...`) exige d'être
+connecté à HA : un téléphone qui l'ouvre hors de l'application n'y a pas
+accès.
 
-## Choix par défaut à confirmer
+## Choix par défaut
 
 | Question | Défaut retenu | Autres options |
 |---|---|---|
 | Départ du délai entre notifications | Premier envoi effectif de la règle pour une revue ; ni les mises à jour ni les détections suivantes ne le prolongent ; une revue retirée (tout marqué) ne compte pas | Dernière détection (comportement de l'intégration Netvue) |
-| Deux règles au même niveau | Contenu de la première dans l'ordre du formulaire ; son critique si une règle autorisée le demande | Fusionner les contenus |
-| Seconde hausse de priorité | Une seule sonnerie prioritaire par revue et téléphone ; ensuite actualisation silencieuse | Sonner à chaque hausse |
+| Deux règles au même niveau | Contenu de la règle insérée en premier, dans l'ordre du formulaire ; son critique si une règle autorisée le demande | Fusionner les contenus |
+| Seconde hausse de priorité | Une seule sonnerie prioritaire par revue et téléphone ; ensuite actualisation silencieuse. Champ 27 désactivé : aucune seconde sonnerie | Sonner à chaque hausse |
 | Jours et minuit | Le jour coché est celui du début de la plage (22 h-7 h le vendredi couvre samedi 3 h) | Jour civil courant |
-| Présence inconnue | Une personne indisponible n'est pas dans la zone | La compter présente |
+| Présence inconnue | Une personne indisponible n'est pas dans la zone : avec « toutes présentes », elle bloque l'envoi | La compter présente |
+| API coupée avec l'exclusion | Sans réponse ni confirmation à l'échéance, le champ 5 décide : `allow_unmarked` (défaut) envoie l'alerte d'un objet dont la marque est inconnue | `suspend` : rien n'est envoyé sans confirmation ni réponse (strict) |
+| Revue encore absente (404) | Attendre le message de la revue, qui la fait connaître | Relire l'API à part |
 
 ## Limites
 
@@ -187,5 +198,7 @@ et le direct (`entity_id:camera.x`). Jamais le clip d'un objet.
   sonner deux fois ; le message suivant de la revue (mise à jour, fin) la
   traite à nouveau.
 - Android et iOS réels non testés : remplacement, retrait, son critique,
-  ouverture de la vidéo authentifiée et `entity_id:` sont à vérifier sur les
-  appareils.
+  ouverture du clip et `entity_id:` sont à vérifier sur les appareils.
+- Android, à vérifier : après un balayage de la notification, une
+  actualisation silencieuse (`alert_once`) recrée une notification qui peut
+  sonner. Hypothèse non testée ; désactiver le champ 3 l'évite.
