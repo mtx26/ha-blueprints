@@ -1,0 +1,18 @@
+# Second Frigate instance: its own commands under another prefix, next to the
+# shared examples/packages/frigate_api.yaml (whose block is copied the same
+# way, frigate_garage_api_review...). In the blueprint's settings choose the
+# connection prefix frigate_garage_api and the instance's MQTT prefix (its
+# mqtt.topic_prefix, for example frigate_garage). Fictitious address.
+rest_command:
+  frigate_garage_api_review_id:
+    url: "http://frigate-garage.example:5000/api/review/{{ review_id }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+  frigate_garage_api_events:
+    url: "http://frigate-garage.example:5000/api/event_ids?ids={{ ids }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10

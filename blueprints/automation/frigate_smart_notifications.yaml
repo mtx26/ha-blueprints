@@ -1,0 +1,803 @@
+blueprint:
+  name: Frigate Smart Notifications
+  author: mtx26
+  homeassistant:
+    min_version: "2026.12.0"
+  source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_smart_notifications.yaml
+  description: >-
+    One notification per Frigate review and phone, decided by repeatable rules
+    (cameras, review types, objects, presence, hours, delay between
+    notifications, priorities read in the AI description). Updates it quietly,
+    rings again once when its priority rises, withdraws it when every object
+    is marked as a false positive (optional, with the Frigate AI object filter
+    blueprint). Requires the packages
+    `examples/packages/frigate_api.yaml` (Frigate API, shared with the object
+    filter blueprint) and `examples/packages/frigate_smart_notifications.yaml`
+    (state kept across restarts, timer). Guide:
+    https://github.com/mtx26/ha-blueprints/blob/main/docs/frigate_smart_notifications.en.md
+  domain: automation
+  input:
+    general:
+      name: General settings
+      icon: mdi:cog
+      input:
+        frigate_instance:
+          name: Frigate instance
+          description: The Frigate entry of Home Assistant whose reviews this automation notifies.
+          selector:
+            config_entry:
+              integration: frigate
+        exclude_false_positives:
+          name: Exclude false positives
+          description: >-
+            Skip the objects carrying the false positive mark of the Frigate AI
+            object filter blueprint, wait for its confirmation, and withdraw a
+            notification whose objects all become marked. Turn it on only when
+            that blueprint marks this instance's cameras: Home Assistant cannot
+            detect it.
+          default: false
+          selector:
+            boolean: {}
+        bp1_automation:
+          name: Object filter automation (optional)
+          description: >-
+            The automation of the Frigate AI object filter blueprint. While it
+            is off or unavailable, the exclusion pauses: marks it no longer
+            maintains are ignored and nothing waits for it.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: automation
+        silent_updates:
+          name: Quiet notification updates
+          description: Update a notification already shown, without sound, when its text or image changes.
+          default: true
+          selector:
+            boolean: {}
+    advanced:
+      name: Advanced settings
+      icon: mdi:tune
+      collapsed: true
+      input:
+        max_wait:
+          name: Longest wait before notifying (seconds)
+          description: >-
+            Shared limit for waiting for the AI description and for the false
+            positive confirmation, counted once per review.
+          default: 8
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+        no_confirmation:
+          name: When the object filter blueprint does not answer
+          description: Only with false positive exclusion, once the wait runs out.
+          default: allow_unmarked
+          selector:
+            select:
+              options:
+                - label: Allow the objects without the mark
+                  value: allow_unmarked
+                - label: Hold the notification until it answers
+                  value: suspend
+        min_update_interval:
+          name: Shortest time between two updates (seconds)
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+        mqtt_prefix:
+          name: Frigate MQTT topic prefix
+          description: "`mqtt.topic_prefix` of this Frigate instance (`frigate` unless changed)."
+          default: frigate
+          selector:
+            text: {}
+        api_connection:
+          name: Frigate API connection
+          description: >-
+            Prefix of this instance's rest_command, shared with the object
+            filter blueprint: <prefix>_review, <prefix>_review_id, <prefix>_events.
+          default: frigate_api
+          selector:
+            text: {}
+        false_positive_label:
+          name: False positive mark
+          description: Sub label written by the object filter blueprint; the same value in both.
+          default: false_positive
+          selector:
+            text: {}
+        review_url:
+          name: Page of the camera's reviews
+          description: >-
+            Opened by the Video button, a relative path opened in the app. With
+            Advanced Camera Card (camera id = Frigate camera name):
+            /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
+            opens the camera's latest review, not always the notified one.
+            Empty: no Video button. Placeholders {camera}, {review_id},
+            {client_id}.
+          default: ""
+          selector:
+            text: {}
+    rules_section:
+      name: Rules
+      icon: mdi:format-list-checks
+      input:
+        rules:
+          name: Rules
+          description: >-
+            Every enabled rule is evaluated; a phone gets the highest level any
+            rule allows, with the content of the first such rule in this list.
+            Empty lists mean all (cameras of the instance, objects, residents).
+            "Ring again once when the priority rises": a single second ring per
+            review and phone; off, a rise only updates the notification quietly.
+          selector:
+            object:
+              multiple: true
+              label_field: name
+              fields:
+                name:
+                  label: Name
+                  required: true
+                  selector:
+                    text: {}
+                enabled:
+                  label: Enabled
+                  default: true
+                  selector:
+                    boolean: {}
+                cameras:
+                  label: Cameras (empty = all of the instance)
+                  selector:
+                    entity:
+                      multiple: true
+                      filter:
+                        integration: frigate
+                        domain: camera
+                severities:
+                  label: Review types
+                  default: [alert]
+                  selector:
+                    select:
+                      multiple: true
+                      options:
+                        - label: Alerts
+                          value: alert
+                        - label: Detections
+                          value: detection
+                objects:
+                  label: Objects (empty = all)
+                  selector:
+                    select:
+                      multiple: true
+                      custom_value: true
+                      options: [person, car, dog, cat, bicycle, motorcycle, bird, package]
+                priority_fields:
+                  label: AI priority fields (JSON keys set to true)
+                  default: [delivery]
+                  selector:
+                    select:
+                      multiple: true
+                      custom_value: true
+                      options: [delivery, emergency]
+                presence:
+                  label: Presence condition
+                  default: always
+                  selector:
+                    select:
+                      options:
+                        - label: Always
+                          value: always
+                        - label: At least one person in the zone
+                          value: any_present
+                        - label: Nobody in the zone
+                          value: none_present
+                        - label: Everybody in the zone
+                          value: all_present
+                        - label: At least one person away
+                          value: any_absent
+                presence_zone:
+                  label: Presence zone
+                  default: zone.home
+                  selector:
+                    entity:
+                      filter:
+                        domain: zone
+                people:
+                  label: People (empty = all)
+                  selector:
+                    entity:
+                      multiple: true
+                      filter:
+                        domain: person
+                days:
+                  label: Active days (of the start of the hours)
+                  default: [mon, tue, wed, thu, fri, sat, sun]
+                  selector:
+                    select:
+                      multiple: true
+                      options:
+                        - {label: Monday, value: mon}
+                        - {label: Tuesday, value: tue}
+                        - {label: Wednesday, value: wed}
+                        - {label: Thursday, value: thu}
+                        - {label: Friday, value: fri}
+                        - {label: Saturday, value: sat}
+                        - {label: Sunday, value: sun}
+                start_time:
+                  label: Start (same as end = all day)
+                  default: "00:00:00"
+                  selector:
+                    time: {}
+                end_time:
+                  label: End
+                  default: "00:00:00"
+                  selector:
+                    time: {}
+                cooldown:
+                  label: Delay between notifications (minutes)
+                  default: 10
+                  selector:
+                    number:
+                      min: 0
+                      max: 1440
+                      unit_of_measurement: min
+                shared_cooldown:
+                  label: Delay shared by the rule's cameras
+                  default: true
+                  selector:
+                    boolean: {}
+                cooldown_per_object:
+                  label: Separate delay per object type
+                  default: false
+                  selector:
+                    boolean: {}
+                wait_for_ai:
+                  label: Wait for the AI description
+                  default: true
+                  selector:
+                    boolean: {}
+                priority_ignores_hours:
+                  label: Priority ignores the hours
+                  default: true
+                  selector:
+                    boolean: {}
+                priority_ignores_presence:
+                  label: Priority ignores presence
+                  default: true
+                  selector:
+                    boolean: {}
+                priority_ignores_cooldown:
+                  label: Priority ignores the delay
+                  default: true
+                  selector:
+                    boolean: {}
+                renotify_on_priority:
+                  label: Ring again once when the priority rises
+                  default: true
+                  selector:
+                    boolean: {}
+                devices:
+                  label: Phones (Companion app)
+                  required: true
+                  selector:
+                    device:
+                      multiple: true
+                      filter:
+                        integration: mobile_app
+                critical:
+                  label: Critical notification
+                  default: never
+                  selector:
+                    select:
+                      options:
+                        - {label: Never, value: never}
+                        - {label: Priority notifications, value: priority}
+                        - {label: All notifications, value: always}
+                show_image:
+                  label: Show an image
+                  default: true
+                  selector:
+                    boolean: {}
+                show_description:
+                  label: Show the AI description
+                  default: true
+                  selector:
+                    boolean: {}
+                tap_action:
+                  label: Touching the notification opens
+                  default: review
+                  selector:
+                    select:
+                      options:
+                        - {label: The review, value: review}
+                        - {label: The live camera, value: live}
+                        - {label: Nothing, value: none}
+                video_button:
+                  label: "Video button (needs the reviews page, e.g. /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review)"
+                  default: true
+                  selector:
+                    boolean: {}
+                live_button:
+                  label: Live button
+                  default: true
+                  selector:
+                    boolean: {}
+                title:
+                  label: Title (placeholders {camera} {objects} {description} {level})
+                  selector:
+                    text: {}
+                message:
+                  label: Message (same placeholders)
+                  selector:
+                    text: {}
+                sound:
+                  label: Sound (iOS sound name, empty = default)
+                  selector:
+                    text: {}
+
+mode: queued
+max: 100
+max_exceeded: warning
+
+trigger_variables:
+  prefix: !input mqtt_prefix
+
+triggers:
+  - trigger: mqtt
+    id: review
+    topic: "{{ prefix }}/reviews"
+  - trigger: mqtt
+    id: description
+    topic: "{{ prefix }}/tracked_object_update"
+  - trigger: mqtt
+    id: evaluated
+    topic: "{{ prefix }}/blueprints/objects/evaluated"
+    enabled: !input exclude_false_positives
+  - trigger: event
+    id: timer
+    event_type: frigate_smart_notifications_timer
+
+variables:
+  instance: !input frigate_instance
+  rules_in: !input rules
+  exclusion_wanted: !input exclude_false_positives
+  bp1: !input bp1_automation
+  # The exclusion pauses while the chosen object filter automation is not on.
+  exclusion: "{{ exclusion_wanted and (not bp1 or is_state(bp1, 'on')) }}"
+  silent: !input silent_updates
+  max_wait: !input max_wait
+  policy: !input no_confirmation
+  min_interval: !input min_update_interval
+  api: !input api_connection
+  fp_label: !input false_positive_label
+  review_url: !input review_url
+  store_entity: sensor.frigate_smart_notifications
+  # Prefixed: the UI writes numeric ids, and a number cannot key the state.
+  key: "{{ 'id_' ~ this.attributes.id | default(this.entity_id, true) }}"
+  # Camera entity of each camera of the instance, by its name in Frigate.
+  cams: >-
+    {% set ns = namespace(d={}) %}
+    {% for e in integration_entities('frigate') | select('match', 'camera\.') %}
+      {% set name = state_attr(e, 'camera_name') %}
+      {% if name and config_entry_id(e) == instance %}
+        {% set ns.d = dict(ns.d, **{name: e}) %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.d }}
+  client_id: >-
+    {{ cams.values() | map('state_attr', 'client_id') | select | first | default('') }}
+  # Notify action of each phone still registered.
+  phones: >-
+    {% set ns = namespace(d={}) %}
+    {% for r in rules_in %}{% for dev in r.get('devices') or [] %}
+      {% set name = device_attr(dev, 'name') %}
+      {% if name %}{% set ns.d = dict(ns.d, **{dev: 'notify.mobile_app_' ~ (name | slugify)}) %}{% endif %}
+    {% endfor %}{% endfor %}
+    {{ ns.d }}
+  valid_id: "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"
+  payload: "{{ trigger.payload | default('') | from_json(none) if trigger.platform == 'mqtt' else none }}"
+  # The review this run is about, when the message names it.
+  rid: >-
+    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{{ payload.after.id | string }}
+    {% elif trigger.id == 'timer' and trigger.event.data.automation == key %}{{ trigger.event.data.review_id | string }}
+    {% elif trigger.id == 'evaluated' and payload is mapping and payload.review_id %}{{ payload.review_id | string }}
+    {% else %}{% endif %}
+  # The object this run is about, for a description or a confirmation.
+  eid: >-
+    {% if trigger.id == 'description' and payload is mapping and payload.type == 'description' %}{{ payload.id | default('') | string }}
+    {% elif trigger.id == 'evaluated' and payload is mapping %}{{ payload.event_id | default('') | string }}
+    {% else %}{% endif %}
+  # In a dict: a camera named "123" would otherwise read as a number.
+  msg: >-
+    {% set c = '' %}
+    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{% set c = payload.after.camera %}
+    {% elif trigger.platform == 'mqtt' and payload is mapping %}{% set c = payload.camera %}{% endif %}
+    {{ {'camera': c | default('', true) | string} }}
+
+actions:
+  - if: "{{ states.script.frigate_smart_notifications_send is none or states.script.frigate_smart_notifications_timer is none }}"
+    then:
+      - stop: >-
+          script.frigate_smart_notifications_send or _timer is missing: add the
+          package examples/packages/frigate_smart_notifications.yaml
+        error: true
+  # Read here, not with the trigger: a queued run must see the state the previous run left.
+  - variables:
+      now_ts: "{{ as_timestamp(now()) }}"
+      store: >-
+        {% set s = (state_attr(store_entity, 'store') or {}).get(key) %}
+        {{ s if s is mapping else {'v': 0, 'reviews': {}, 'evaluated': {}} }}
+  # Unknown camera of a named instance: another instance, or a camera entity unavailable.
+  - condition: "{{ msg.camera == '' or msg.camera in cams }}"
+  - condition: "{{ rid == '' or rid is match(valid_id) }}"
+  - condition: "{{ eid == '' or eid is match(valid_id) }}"
+  - condition: "{{ rid != '' or eid != '' }}"
+  - variables:
+      evaluated: >-
+        {% set ev = store.evaluated %}
+        {{ dict(ev, **{eid: now_ts}) if trigger.id == 'evaluated' and eid else ev }}
+      known: >-
+        {% if rid and rid in store.reviews %}{{ rid }}
+        {% elif eid %}{{ store.reviews | dictsort | selectattr('1.detections', 'contains', eid)
+                         | map(attribute='0') | first | default('') }}
+        {% else %}{% endif %}
+      rid: "{{ rid or known }}"
+      rv: >-
+        {% set old = store.reviews.get(rid) if rid else none %}
+        {% if trigger.id == 'review' %}
+          {% set a = payload.after %}{% set d = a.data if a.data is mapping else {} %}
+          {% set base = old if old is mapping else {'phones': {}, 'sent': {}} %}
+          {{ dict(base, camera=a.camera | string, severity=a.severity,
+                  detections=((base.get('detections') or []) + (d.detections or [])) | map('string')
+                             | select('match', valid_id) | unique | list,
+                  labels=((base.get('labels') or []) + ((d.objects or []) | map('replace', '-verified', '') | list)) | unique | list,
+                  start=a.start_time, end=a.end_time, seen=now_ts) }}
+        {% else %}{{ old }}{% endif %}
+  # A confirmation is kept at once: its review may become a candidate later (detection promoted).
+  - if: "{{ trigger.id == 'evaluated' and eid != '' }}"
+    then:
+      - event: frigate_smart_notifications_store
+        event_data:
+          key: "{{ key }}"
+          value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
+      - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == store.v + 1 }}"
+        timeout: 5
+  # A message about an unknown review on a camera no rule takes: nothing to read.
+  - condition: >-
+      {% set ns = namespace(ok=false) %}
+      {% for r in rules_in if r.get('enabled', true)
+                              and ((r.get('cameras') or []) | count == 0 or cams.get(msg.camera) in r.get('cameras')) %}
+        {% set ns.ok = true %}
+      {% endfor %}
+      {{ rv is mapping or msg.camera == '' or ns.ok }}
+  # The object's review, unknown here: ask Frigate (404 until the review exists, then its message comes).
+  - if: "{{ rv is not mapping and rid == '' and eid != '' }}"
+    then:
+      - action: "rest_command.{{ api }}_review"
+        data:
+          event_id: "{{ eid }}"
+        response_variable: found
+        continue_on_error: true
+      - variables:
+          api_review: "{{ found.content if found is defined and found.status == 200 and found.content is mapping else none }}"
+  # A review not kept (restart, late correction): read it.
+  - if: "{{ rv is not mapping and rid != '' }}"
+    then:
+      - action: "rest_command.{{ api }}_review_id"
+        data:
+          review_id: "{{ rid }}"
+        response_variable: found
+        continue_on_error: true
+      - variables:
+          api_review: "{{ found.content if found is defined and found.status == 200 and found.content is mapping else none }}"
+  - variables:
+      rv: >-
+        {% if rv is mapping %}{{ rv }}
+        {% elif api_review is defined and api_review is mapping and api_review.camera | string in cams
+              and api_review.id | string is match(valid_id)
+              and (eid == '' or eid in (api_review.data.detections or [])) %}
+          {% set d = api_review.data if api_review.data is mapping else {} %}
+          {{ {'phones': {}, 'sent': {}, 'camera': api_review.camera | string, 'severity': api_review.severity,
+              'detections': (d.detections or []) | map('string') | select('match', valid_id) | list,
+              'labels': (d.objects or []) | map('replace', '-verified', '') | unique | list,
+              'start': api_review.start_time, 'end': api_review.end_time, 'seen': now_ts} }}
+        {% else %}{{ none }}{% endif %}
+      rid: "{{ rid or (api_review.id | string if rv is mapping and api_review is defined and api_review is mapping else '') }}"
+  - if: "{{ rv is not mapping }}"
+    then:
+      # No review yet: the confirmation is kept, the review's message brings the object back.
+      - stop: No review for this message
+  - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 }}"
+  - condition: >-
+      {{ rv.camera in cams and (eid == '' or eid in rv.detections) and (msg.camera == '' or msg.camera == rv.camera) }}
+  # Rules that may concern this review, before reading its objects.
+  - variables:
+      candidate: >-
+        {% set c = namespace(ok=false) %}
+        {% for r in rules_in if r.get('enabled', true) and rv.severity in (r.get('severities') or ['alert'])
+                                and ((r.get('cameras') or []) | count == 0 or cams.get(rv.camera) in r.get('cameras')) %}
+          {% set c.ok = true %}
+        {% endfor %}
+        {{ c.ok or (rv.phones or {}) | count > 0 }}
+  - condition: "{{ candidate }}"
+  - if: "{{ rv.detections | count > 0 }}"
+    then:
+      - action: "rest_command.{{ api }}_events"
+        data:
+          ids: "{{ rv.detections[:50] | join(',') | urlencode }}"
+        response_variable: objects
+        continue_on_error: true
+  - variables:
+      api_ok: "{{ objects is defined and objects.status == 200 and objects.content is list }}"
+      events: >-
+        {% set ns = namespace(d={}) %}
+        {% if api_ok %}{% for e in objects.content %}
+          {% if e is mapping and e.id in rv.detections and e.camera == rv.camera %}
+            {% set desc = (e.data.description if e.data is mapping else none) %}
+            {% set ns.d = dict(ns.d, **{e.id: {'label': e.label, 'sub_label': e.sub_label,
+                                               'description': desc if desc is string else ''}}) %}
+          {% endif %}
+        {% endfor %}{% endif %}
+        {{ ns.d }}
+      others: "{{ store.reviews | dictsort | rejectattr('0', 'eq', rid) | map(attribute='1') | list }}"
+      # Decision of every rule, then of every phone: see docs/frigate_smart_notifications.en.md.
+      d: >-
+        {%- set days7 = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
+        {%- set local = as_datetime(now_ts) | as_local -%}
+        {%- set wd = days7[local.weekday()] -%}
+        {%- set yd = days7[(local.weekday() + 6) % 7] -%}
+        {%- set now_min = local.hour * 60 + local.minute -%}
+        {%- set cam = rv.camera -%}
+        {%- set ns = namespace(t0=rv.t0 if rv.t0 is number else none, rules=[], pending=false, sent=rv.sent or {},
+                               any_allowed=false, any_kept=false, any_rejected=false) -%}
+        {%- for r in rules_in -%}
+          {%- set i = loop.index0 -%}
+          {%- set rname = r.get('name') or ('Rule ' ~ (i + 1)) -%}
+          {%- set rkey = i ~ ':' ~ rname -%}
+          {%- set devs = (r.get('devices') or []) | select('in', phones) | list -%}
+          {%- set sel = r.get('cameras') or [] -%}
+          {%- set want = r.get('objects') or [] -%}
+          {%- set o = namespace(rel=[], adm=[], marked=0, known=0, unsettled=0, prio=none, text=none, labels=[]) -%}
+          {%- for x in rv.detections -%}
+            {%- set e = events.get(x) -%}
+            {%- if (e is mapping and (want | count == 0 or e.label in want))
+                  or (e is not mapping and (want | count == 0 or rv.labels | select('in', want) | list | count > 0)) -%}
+              {%- set o.rel = o.rel + [x] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- set match = r.get('enabled', true) and (sel | count == 0 or cams.get(cam) in sel)
+                          and rv.severity in (r.get('severities') or ['alert'])
+                          and o.rel | count > 0 and devs | count > 0 -%}
+          {%- if match and ns.t0 is none -%}{%- set ns.t0 = now_ts -%}{%- endif -%}
+          {%- set deadline = (ns.t0 or now_ts) + max_wait | float(8) -%}
+          {%- set past = now_ts >= deadline -%}
+          {%- for x in o.rel if match -%}
+            {%- set e = events.get(x) -%}
+            {%- set has_desc = e is mapping and e.description | trim != '' -%}
+            {%- set mark = 'unknown' if e is not mapping else ('marked' if e.sub_label == fp_label else 'clean') -%}
+            {%- set conf = x in evaluated -%}
+            {%- if e is mapping -%}{%- set o.known = o.known + 1 -%}{%- endif -%}
+            {%- if exclusion and mark == 'marked' -%}{%- set o.marked = o.marked + 1 -%}{%- endif -%}
+            {%- if (r.get('wait_for_ai', true) and not has_desc) or (exclusion and not conf) -%}
+              {%- set o.unsettled = o.unsettled + 1 -%}
+            {%- endif -%}
+            {%- if not exclusion or (mark == 'clean' and (conf or (past and policy == 'allow_unmarked')))
+                  or (mark == 'unknown' and past and policy == 'allow_unmarked') -%}
+              {%- set o.adm = o.adm + [x] -%}
+              {%- set o.labels = o.labels + [e.label if e is mapping else rv.labels | join(', ')] -%}
+              {%- set raw = e.description | trim if has_desc else '' -%}
+              {%- set j = raw | from_json('-') if raw else '-' -%}
+              {%- set valid = j is mapping and j.description is string -%}
+              {#- Never raw JSON on a phone: a plain sentence, else the classic text. -#}
+              {%- set plain = raw and j == '-' and raw[:1] not in ['{', '[', '`'] -%}
+              {%- set shown = (j.description | trim if valid else (raw if plain else '')) or none -%}
+              {%- set ns2 = namespace(p=false) -%}
+              {%- for f in r.get('priority_fields', ['delivery']) or [] if valid and j.get(f) is sameas true -%}
+                {%- set ns2.p = true -%}
+              {%- endfor -%}
+              {%- if ns2.p and o.prio is none -%}{%- set o.prio = x -%}{%- set o.text = shown -%}{%- endif -%}
+              {%- if o.text is none and o.prio is none and shown -%}{%- set o.text = shown -%}{%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- set level = 'priority' if o.prio is not none else 'normal' -%}
+          {#- Hours: the day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00). -#}
+          {%- set days = r.get('days') or days7 -%}
+          {#- A hand-written unquoted 22:00:00 is read by YAML 1.1 as seconds. -#}
+          {%- set sv = r.get('start_time') or '00:00:00' -%}
+          {%- set ev = r.get('end_time') or '00:00:00' -%}
+          {%- set smin = sv // 60 if sv is number else (sv.split(':')[0] | int) * 60 + (sv.split(':')[1] | int) -%}
+          {%- set emin = ev // 60 if ev is number else (ev.split(':')[0] | int) * 60 + (ev.split(':')[1] | int) -%}
+          {%- if smin == emin -%}{%- set in_hours = wd in days -%}
+          {%- elif smin < emin -%}{%- set in_hours = wd in days and smin <= now_min < emin -%}
+          {%- else -%}{%- set in_hours = (now_min >= smin and wd in days) or (now_min < emin and yd in days) -%}
+          {%- endif -%}
+          {#- Presence: a person whose location is unknown is not in the zone. -#}
+          {%- set cond = r.get('presence') or 'always' -%}
+          {%- set people = r.get('people') or (states.person | map(attribute='entity_id') | list) -%}
+          {%- set inzone = people | select('in', state_attr(r.get('presence_zone') or 'zone.home', 'persons') or []) | list | count -%}
+          {%- set present_ok = cond == 'always' or (cond == 'any_present' and inzone > 0)
+                               or (cond == 'none_present' and inzone == 0)
+                               or (cond == 'all_present' and people | count > 0 and inzone == people | count)
+                               or (cond == 'any_absent' and inzone < people | count) -%}
+          {#- Delay: another review this rule notified recently, same camera unless shared, same object unless not split. -#}
+          {%- set camk = '*' if r.get('shared_cooldown', true) else cam -%}
+          {%- set cd = (r.get('cooldown', 10) | float(10)) * 60 -%}
+          {%- set lbls = (o.labels | unique | list) if r.get('cooldown_per_object', false) else ['*'] -%}
+          {%- set c = namespace(already=false, blocked=lbls | count > 0) -%}
+          {%- for k2 in ns.sent if k2.startswith(rkey ~ '|') -%}{%- set c.already = true -%}{%- endfor -%}
+          {%- for l in lbls -%}
+            {%- set k = rkey ~ '|' ~ camk ~ '|' ~ l -%}
+            {%- set recent = namespace(n=0) -%}
+            {%- for ov in others -%}
+              {%- if ((ov.sent if ov.sent is mapping else {}).get(k) | float(0)) >= now_ts - cd -%}{%- set recent.n = recent.n + 1 -%}{%- endif -%}
+            {%- endfor -%}
+            {%- if recent.n == 0 -%}{%- set c.blocked = false -%}{%- endif -%}
+          {%- endfor -%}
+          {%- set already = c.already -%}
+          {%- set cool_ok = cd <= 0 or already or not c.blocked -%}
+          {%- set prio = level == 'priority' -%}
+          {%- if r.get('enabled', true) and devs | count == 0 -%}{%- set status = 'no phone' -%}
+          {%- elif not match -%}{%- set status = 'no match' -%}
+          {%- elif exclusion and o.known == o.rel | count and o.marked == o.rel | count -%}{%- set status = 'rejected' -%}
+          {%- elif o.unsettled > 0 and not past -%}{%- set status = 'waiting' -%}
+          {%- elif o.adm | count == 0 -%}{%- set status = 'held' -%}
+          {%- elif not in_hours and not (prio and r.get('priority_ignores_hours', true)) -%}{%- set status = 'hours' -%}
+          {%- elif not present_ok and not (prio and r.get('priority_ignores_presence', true)) -%}{%- set status = 'presence' -%}
+          {%- elif not cool_ok and not (prio and r.get('priority_ignores_cooldown', true)) -%}{%- set status = 'delay' -%}
+          {%- else -%}{%- set status = 'allowed' -%}
+          {%- endif -%}
+          {%- if status in ['waiting', 'held'] and not past -%}{%- set ns.pending = true -%}{%- endif -%}
+          {%- if status == 'allowed' -%}
+            {%- set ns.any_allowed = true -%}
+            {%- if not already -%}
+              {%- for l in lbls -%}{%- set ns.sent = dict(ns.sent, **{rkey ~ '|' ~ camk ~ '|' ~ l: now_ts}) -%}{%- endfor -%}
+            {%- endif -%}
+          {%- elif status == 'rejected' -%}{%- set ns.any_rejected = true -%}
+          {%- elif status not in ['no match', 'no phone'] -%}{%- set ns.any_kept = true -%}
+          {%- endif -%}
+          {%- set ns.rules = ns.rules + [{'i': i, 'name': rname, 'status': status, 'level': level, 'devices': devs,
+                                          'image': o.prio or (o.adm | first | default(none)), 'text': o.text,
+                                          'labels': o.labels | unique | list, 'rule': r}] -%}
+        {%- endfor -%}
+        {%- set deadline = (ns.t0 or now_ts) + max_wait | float(8) -%}
+        {#- Phones: highest level allowed; content of the first allowed rule at that level. -#}
+        {#- Short and stable: apns-collapse-id takes 64 bytes at most. -#}
+        {%- set tag = 'frigate-' ~ instance[-8:] ~ '-' ~ rid -%}
+        {%- set tag = tag if tag | length <= 64 else 'frigate-' ~ (instance ~ '-' ~ rid) | md5 -%}
+        {%- set p = namespace(actions=[], phones={}, timer=none) -%}
+        {%- for dev in ns.rules | map(attribute='devices') | sum(start=[]) | unique -%}
+          {%- set mine = ns.rules | selectattr('devices', 'contains', dev) | rejectattr('status', 'eq', 'no match') | list -%}
+          {%- set ok = mine | selectattr('status', 'eq', 'allowed') | list -%}
+          {%- set prev = (rv.phones or {}).get(dev) or {} -%}
+          {%- set shown = prev.active | default(false) -%}
+          {%- set rec = namespace(v=prev) -%}
+          {%- if mine | count > 0 and mine | rejectattr('status', 'eq', 'rejected') | list | count == 0 -%}
+            {%- if shown -%}
+              {%- set p.actions = p.actions + [{'device': dev, 'kind': 'withdraw', 'service': phones[dev],
+                                                'data': {'message': 'clear_notification', 'data': {'tag': tag}}}] -%}
+              {%- set rec.v = dict(prev, active=false, at=now_ts) -%}
+            {%- endif -%}
+          {%- elif ok | count > 0 -%}
+            {%- set lvl = 'priority' if ok | selectattr('level', 'eq', 'priority') | list | count > 0 else 'normal' -%}
+            {%- set cr = ok | selectattr('level', 'eq', lvl) | first -%}
+            {%- set r = cr.rule -%}
+            {%- set critical = ok | selectattr('rule.critical', 'defined') | selectattr('rule.critical', 'eq', 'always') | list | count > 0
+                               or ok | selectattr('level', 'eq', 'priority') | selectattr('rule.critical', 'defined')
+                                     | selectattr('rule.critical', 'eq', 'priority') | list | count > 0 -%}
+            {%- set cam_name = state_attr(cams[cam], 'friendly_name') or cam -%}
+            {%- set objs = cr.labels | join(', ') -%}
+            {%- set text = cr.text if r.get('show_description', true) and cr.text else '' -%}
+            {%- set fill = namespace(t=r.get('title') or '', m=r.get('message') or '') -%}
+            {%- for a, b in [['{camera}', cam_name], ['{objects}', objs], ['{description}', text], ['{level}', lvl]] -%}
+              {%- set fill.t = fill.t | replace(a, b) -%}{%- set fill.m = fill.m | replace(a, b) -%}
+            {%- endfor -%}
+            {%- set title = fill.t or cam_name -%}
+            {%- set message = fill.m or text or objs or cam -%}
+            {%- set preview = '/api/frigate/' ~ client_id ~ '/notifications/' ~ rid ~ '/review_preview.gif' -%}
+            {%- set live = 'entity_id:' ~ cams[cam] -%}
+            {%- set tap = {'review': preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
+            {#- The reviews page the user set, never an object's clip; HA's /vod/ needs a login. -#}
+            {%- set video = review_url | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
+            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and r.get('video_button', true) else [])
+                              + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
+            {%- set data = {'tag': tag, 'group': 'frigate-' ~ cam} -%}
+            {%- if r.get('show_image', true) and cr.image -%}
+              {%- set data = dict(data, image='/api/frigate/' ~ client_id ~ '/notifications/' ~ cr.image ~ '/snapshot.jpg') -%}
+            {%- endif -%}
+            {%- if tap -%}{%- set data = dict(data, url=tap, clickAction=tap) -%}{%- endif -%}
+            {%- if buttons -%}{%- set data = dict(data, actions=buttons) -%}{%- endif -%}
+            {%- set h = (title ~ '|' ~ message ~ '|' ~ (data.image | default('')) ~ '|' ~ (tap or '')) | md5 -%}
+            {%- set ring = dict(data, ttl=0, priority='high') -%}
+            {%- if critical -%}
+              {%- set ring = dict(ring, channel='alarm_stream',
+                                  push={'interruption-level': 'critical',
+                                        'sound': {'name': r.get('sound') or 'default', 'critical': 1, 'volume': 1.0}}) -%}
+            {%- elif r.get('sound') -%}{%- set ring = dict(ring, push={'sound': r.get('sound')}) -%}
+            {%- endif -%}
+            {%- set quiet = dict(data, alert_once=true, push={'interruption-level': 'passive'}) -%}
+            {%- set rise = shown and lvl == 'priority' and prev.level != 'priority' and not prev.rang_priority
+                           and r.get('renotify_on_priority', true) -%}
+            {%- if not shown or rise -%}
+              {%- set p.actions = p.actions + [{'device': dev, 'kind': 'ring' if rise else 'send', 'level': lvl, 'rule': cr.name,
+                                                'service': phones[dev], 'data': {'title': title, 'message': message, 'data': ring}}] -%}
+              {%- set rec.v = {'active': true, 'level': lvl, 'rang_priority': lvl == 'priority' or prev.rang_priority | default(false),
+                               'hash': h, 'at': now_ts} -%}
+            {%- elif h != prev.hash and silent -%}
+              {%- if now_ts - prev.at | float(0) >= min_interval | float(2) -%}
+                {%- set p.actions = p.actions + [{'device': dev, 'kind': 'update', 'level': lvl, 'rule': cr.name,
+                                                  'service': phones[dev], 'data': {'title': title, 'message': message, 'data': quiet}}] -%}
+                {%- set rec.v = dict(prev, level=lvl, hash=h, at=now_ts) -%}
+              {%- else -%}
+                {%- set rec.v = dict(prev, level=lvl) -%}
+                {%- set p.timer = [p.timer or 1e12, prev.at | float(0) + min_interval | float(2)] | min -%}
+              {%- endif -%}
+            {%- else -%}
+              {%- set rec.v = dict(prev, level=lvl) -%}
+            {%- endif -%}
+          {%- endif -%}
+          {%- if rec.v -%}{%- set p.phones = dict(p.phones, **{dev: rec.v}) -%}{%- endif -%}
+        {%- endfor -%}
+        {%- if ns.pending -%}{%- set p.timer = [p.timer or 1e12, deadline] | min -%}{%- endif -%}
+        {%- if rv.detections | count > 0 and not api_ok and (rv.retries | default(0)) < 3 -%}
+          {%- set p.timer = [p.timer or 1e12, now_ts + 2] | min -%}
+        {%- endif -%}
+        {#- A review whose objects are all marked does not hold the delay of its rules. -#}
+        {%- set sent = {} if ns.any_rejected and not ns.any_allowed and not ns.any_kept else ns.sent -%}
+        {{ {'why': ns.rules | map(attribute='status') | list,
+            'actions': p.actions, 'timer': p.timer,
+            'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones),
+                           retries=0 if api_ok else (rv.retries | default(0)) + 1,
+                           timer=p.timer if p.timer is not none else none)} }}
+  # Keep the state, bounded: reviews seen within an hour (or the longest delay), at most 30.
+  - variables:
+      keep: >-
+        {{ [3600, (rules_in | map(attribute='cooldown') | map('float', 10) | list + [10]) | max * 60 + 600] | max }}
+      reviews: >-
+        {% set all = dict(store.reviews, **{rid: dict(d.review, why=d.why)}) %}
+        {% set ns = namespace(d={}) %}
+        {#- Over 30, reviews never notified go first: a notified one must not ring again. -#}
+        {% for notified in [true, false] %}
+          {% for k, v in all.items() | sort(attribute='1.seen', reverse=true) %}
+            {% if ((v.phones or {}) | count > 0) == notified and (v.seen | float(0) >= now_ts - keep or k == rid)
+                  and (ns.d | count < 30 or k == rid) %}
+              {% set ns.d = dict(ns.d, **{k: v}) %}
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+        {{ ns.d }}
+      new_store: >-
+        {{ {'v': store.v + 2, 'reviews': reviews,
+            'evaluated': dict(evaluated | dictsort | selectattr('1', 'ge', now_ts - keep) | list)} }}
+  - event: frigate_smart_notifications_store
+    event_data:
+      key: "{{ key }}"
+      value: "{{ new_store }}"
+  # The next queued message must read this state.
+  - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == new_store.v }}"
+    timeout: 5
+  # Wake up at the deadline, after the shortest time between updates, or to read the API again.
+  - if: "{{ d.timer is number and (rv.timer is not number or rv.timer <= now_ts or rv.timer > d.timer + 0.5) }}"
+    then:
+      - action: script.turn_on
+        target:
+          entity_id: script.frigate_smart_notifications_timer
+        data:
+          variables:
+            automation: "{{ key }}"
+            review_id: "{{ rid }}"
+            seconds: "{{ [d.timer - now_ts, 0] | max + 0.05 }}"
+  # One script run per send: a phone without notify action (no push) fails alone.
+  - repeat:
+      for_each: "{{ d.actions }}"
+      sequence:
+        - action: script.turn_on
+          target:
+            entity_id: script.frigate_smart_notifications_send
+          data:
+            variables:
+              service: "{{ repeat.item.service }}"
+              data: "{{ repeat.item.data }}"

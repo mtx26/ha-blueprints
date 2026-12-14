@@ -1,0 +1,69 @@
+// Renders the BP2 form in Home Assistant's frontend (#35, #36), desktop and phone
+// sizes, and saves screenshots. Usage: node ui_form.mjs <ha url> <out dir>
+// Needs playwright-core (PLAYWRIGHT_CORE, default ./playwright-core) and the
+// Chromium of the mcr.microsoft.com/playwright image.
+import { writeFileSync } from "node:fs";
+const core = process.env.PLAYWRIGHT_CORE || "./playwright-core/index.mjs";
+const { chromium } = await import(core);
+const [ha, out] = process.argv.slice(2);
+const clientId = `${ha}/`;
+const post = async (path, body, token, form) => {
+  const r = await fetch(ha + path, {
+    method: "POST",
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}),
+               "Content-Type": form ? "application/x-www-form-urlencoded" : "application/json" },
+    body: form ? new URLSearchParams(body) : JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+  return r.json();
+};
+const { auth_code } = await post("/api/onboarding/users",
+  { client_id: clientId, name: "Test", username: "test", password: "bp2-test-only", language: "fr" });
+const tokens = await post("/auth/token", { grant_type: "authorization_code", code: auth_code, client_id: clientId }, null, true);
+for (const step of ["core_config", "analytics"]) await post(`/api/onboarding/${step}`, {}, tokens.access_token);
+await post("/api/onboarding/integration", { client_id: clientId, redirect_uri: `${ha}/?auth_callback=1` }, tokens.access_token);
+const stored = JSON.stringify({ ...tokens, hassUrl: ha, clientId, expires: Date.now() + tokens.expires_in * 1000 });
+
+const browser = await chromium.launch({ executablePath: "/ms-playwright/chromium-1148/chrome-linux/chrome" });
+const report = [];
+for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
+  const context = await browser.newContext({ viewport, locale: "fr-FR", deviceScaleFactor: 1 });
+  await context.addInitScript(t => localStorage.setItem("hassTokens", t), stored);
+  const page = await context.newPage();
+  page.on("pageerror", e => report.push(`${name} page error: ${e.message}`));
+  await page.goto(`${ha}/config/automation/edit/std`);
+  await page.getByText("Rules", { exact: true }).first().waitFor({ timeout: 60000 });
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: `${out}/form-${name}.png`, fullPage: true });
+  const seen = async labels => (await Promise.all(labels.map(async l =>
+    (await page.getByText(l, { exact: true }).count()) > 0 ? l : null))).filter(Boolean);
+  report.push(`${name}: sections ${(await seen(["General settings", "Advanced settings", "Rules"])).join(", ")}`);
+  report.push(`${name}: rules listed ${(await seen(["Main", "Delay"])).join(", ")}`);
+  report.push(`${name}: advanced collapsed ${!(await page.getByText("Longest wait before notifying (seconds)", { exact: true }).first().isVisible())}`);
+  await page.locator("ha-selector-object ha-icon-button, ha-selector-object ha-button").first().click();
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: `${out}/rule-${name}.png` });
+  const fields = await seen(["Cameras (empty = all of the instance)", "Review types", "Presence condition",
+    "Phones (Companion app)", "Delay between notifications (minutes)", "Critical notification"]);
+  report.push(`${name}: rule dialog fields ${fields.length}/6 (${fields.join(", ")})`);
+  if (name === "desktop") {
+    // Saving an untouched rule, then a new rule: which values the form writes.
+    await page.getByRole("button", { name: /enregistrer|save/i }).last().click();
+    await page.waitForTimeout(1000);
+    await page.getByRole("button", { name: /^ajouter$|^add$/i }).last().click();
+    await page.waitForTimeout(2000);
+    await page.screenshot({ path: `${out}/rule-new-${name}.png` });
+    const checked = await page.getByRole("checkbox", { name: "Alerts" }).isChecked().catch(() => "absent");
+    report.push(`${name}: new rule, Alerts ticked by default: ${checked}`);
+    await page.getByRole("textbox", { name: /Name/ }).first().fill("New");
+    await page.getByRole("button", { name: /^ajouter$|^add$/i }).last().click();
+    await page.waitForTimeout(1000);
+    await page.getByRole("button", { name: /enregistrer|save/i }).first().click();
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: `${out}/saved-${name}.png` });
+  }
+  await context.close();
+}
+await browser.close();
+writeFileSync(`${out}/ui.txt`, report.join("\n") + "\n");
+console.log(report.join("\n"));
