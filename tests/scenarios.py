@@ -247,7 +247,7 @@ def _reachable():
         return False
 
 
-def standard_automations(e1, e2, extra=()):
+def standard_automations(e1, e2, extra=(), mark2=MARK2):
     accept, reject = CONTRACT["bp1_config"]["priority_accept_fields"], CONTRACT["bp1_config"]["priority_reject_fields"]
     return [
         automation("bp1_default", frigate_instance=e1, cameras=["camera.front"], debug=True),
@@ -256,7 +256,7 @@ def standard_automations(e1, e2, extra=()):
         automation("bp1_both", frigate_instance=e1, cameras=["camera.yard"],
                    priority_accept_fields=["delivery"], priority_reject_fields=["delivery"]),
         automation("bp1_instance2", frigate_instance=e2, api_connection="frigate2_api",
-                   mqtt_prefix="frigate2", false_positive_label=MARK2),
+                   mqtt_prefix="frigate2", false_positive_label=mark2),
         *extra,
     ]
 
@@ -292,7 +292,9 @@ def contract_cases(broker):
             r = evaluate(broker, stored=serialize(answer_of(row["decision"]), variant), before=row["sub_label_before"])
             expect(r, f"write[{i}] {variant} {row['decision']} before={row['sub_label_before']}", final=final, posts=posts)
             if "conflict" in row["action"]:
-                check(any("étrangère conservée" in l["message"] for l in log()), f"write[{i}] {variant}: conflict reported")
+                # Reported as a warning when BP1 would have marked; otherwise only in the debug log.
+                warned = any("étrangère conservée" in l["message"] for l in log())
+                check(warned == (row["decision"] == "reject"), f"write[{i}] {variant}: conflict warning only on reject", warned)
     for i, raw in enumerate(CONTRACT["structure_cases"]["raw"]):
         for before in (None, MARK):
             r = evaluate(broker, stored=raw, before=before)
@@ -427,6 +429,30 @@ def api_and_mqtt(broker):
     check(final is None and posts in ([], [MARK, ""]) and len(conf) in (1, 2) and conf[-1]["seen"] is None,
           "two quick corrections: last stored verdict wins, no unverified confirmation", f"{final} {posts} {conf}")
 
+    # Description replaced while the POST is not yet visible: wait for the write before judging the replacement.
+    r = evaluate(broker, stored=reject, knobs={"visible_after_reads": 2, "replace_description_after_post": accept})
+    expect(r, "replaced before the write is visible: no confirmation", final=MARK, posts=[MARK], confirmed=False)
+    before = automations()
+    broker.publish("frigate/tracked_object_update", {"type": "description", "id": r["id"], "description": accept, "camera": "garden"})
+    settle(before)
+    time.sleep(0.2)
+    for _ in range(3):  # anything still pending in Frigate shows now
+        http("GET", f"{SIM[1]}/api/events/{r['id']}")
+    final = sim(1, f"/_sim/raw/{r['id']}")["sub_label"]
+    posts = [x["body"]["subLabel"] for x in sim(1, "/_sim/log") if x["method"] == "POST"]
+    conf = broker.of(r["id"])
+    check(final is None and posts == [MARK, ""] and [c["seen"] for c in conf] == [None],
+          "replaced before the write is visible: the next run sees the mark, removes it, confirms",
+          f"final={final!r} posts={posts} seen={[c['seen'] for c in conf]}")
+
+    # The write is applied but its answer is lost: verify it rather than give up or POST again.
+    r = evaluate(broker, stored=reject, knobs={"status_after_apply": 502, "visible_after_reads": 1})
+    expect(r, "POST answered 502 but applied: verified then confirmed", final=MARK, posts=[MARK])
+    r = evaluate(broker, stored=reject, knobs={"delay_after_apply": 11})
+    expect(r, "POST timed out but applied: verified then confirmed", final=MARK, posts=[MARK])
+    r = evaluate(broker, stored=reject, knobs={"status_after_apply": 502, "visible_after_reads": 50})
+    expect(r, "POST answered 502, never visible: no confirmation, no retry", final=None, posts=[MARK], confirmed=False)
+
 
 def scope_cases(broker, e1, e2):
     print("# #41: scope, instances, homonymous cameras, renaming")
@@ -518,6 +544,27 @@ def scope_cases(broker, e1, e2):
     r = evaluate(broker, inst=2, camera="porch", stored=reject)
     expect(r, "camera added later, empty selection: processed", final=MARK2, posts=[MARK2])
 
+    # Values that look like literals must stay strings: a numeric camera name, marks "True" and "None".
+    sim(2, "/_sim/camera", {"name": "123"})
+    call("homeassistant", "reload_config_entry", {"entry_id": e2})
+    wait_until(lambda: any(v["attributes"].get("camera_name") == "123" for v in states("camera.").values()), 30)
+    r = evaluate(broker, inst=2, camera="123", stored=reject)
+    expect(r, "numeric camera name: processed, camera published as a string", final=MARK2, posts=[MARK2])
+    for mark in ("True", "None"):
+        write_automations(standard_automations(e1, e2, mark2=mark))
+        r = evaluate(broker, inst=2, camera="front", stored=reject)
+        expect(r, f"mark {mark!r}: written and verified as text", final=mark, posts=[mark])
+        r = evaluate(broker, inst=2, camera="front", stored=serialize(answer_of("accept"), "compact"), before=mark)
+        expect(r, f"mark {mark!r}: removed on acceptance", final=None, posts=[""])
+    write_automations(standard_automations(e1, e2))
+
+    # A camera name from MQTT is never written to the log unless it is a valid Frigate name.
+    log()
+    r = evaluate(broker, camera="x\n<b>" + "y" * 200, stored=reject, expect_run=True)
+    lines = [l["message"] for l in log() if l["logger"].startswith("blueprints.")]
+    check(r["reads"] == 0 and lines and not any("<b>" in m or "yyyy" in m for m in lines),
+          "invalid camera name from MQTT: not processed, not logged verbatim", lines)
+
 
 def consumer_and_logs(broker):
     print("# #43: no consumer, retain false, debug log content")
@@ -546,6 +593,27 @@ def consumer_and_logs(broker):
     time.sleep(0.3)
 
 
+def reload_cases(broker, e1, e2):
+    print("# no catch-up: stopping the automation (restart, edit, turn off) empties the queue")
+    reject = serialize(answer_of("reject"), "compact")
+    ids = [new_id() for _ in range(3)]
+    sim(1, "/_sim/reset", {"visible_after_reads": 6})
+    for event_id in ids:
+        sim(1, "/_sim/event", {"id": event_id, "camera": "garden", "description": reject})
+    for event_id in ids:  # the first one is being verified, the two others wait in the queue
+        broker.publish("frigate/tracked_object_update", {"type": "description", "id": event_id, "description": reject, "camera": "garden"})
+    wait_until(lambda: any(x["method"] == "POST" for x in sim(1, "/_sim/log")), 10)
+    # turn_off stops the runs as a restart does; an unchanged automation is not touched by a reload.
+    call("automation", "turn_off", {"entity_id": "automation.bp1_contract"})
+    call("automation", "turn_on", {"entity_id": "automation.bp1_contract"})
+    time.sleep(4)
+    read_ids = {x["path"].split("/")[3] for x in sim(1, "/_sim/log") if x["path"].startswith("/api/events/")}
+    check(not any(broker.of(i) for i in ids) and read_ids == {ids[0]},
+          "stopped: the running and queued evaluations are dropped, never replayed", f"read {read_ids}")
+    r = evaluate(broker, stored=reject)
+    expect(r, "stopped: the next description is processed", final=MARK, posts=[MARK])
+
+
 def main(only=""):
     broker = Broker()
     e1, e2 = setup(broker)
@@ -553,9 +621,9 @@ def main(only=""):
     log()
     groups = {"contract": lambda: (contract_cases(broker), contract_sequences(broker)),
               "api": lambda: api_and_mqtt(broker), "scope": lambda: scope_cases(broker, e1, e2),
-              "consumer": lambda: consumer_and_logs(broker)}
+              "consumer": lambda: consumer_and_logs(broker), "reload": lambda: reload_cases(broker, e1, e2)}
     for name, run in groups.items():
-        if not only or only == name:
+        if not only or name in only.split(","):
             run()
     broker.close()
 

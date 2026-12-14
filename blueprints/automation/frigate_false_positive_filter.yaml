@@ -72,7 +72,10 @@ blueprint:
       selector:
         boolean:
 
-# Each run re-reads Frigate, so runs are serialised and never act on stale state.
+# Runs are serialised. Each re-reads Frigate and confirms only a state it has read back
+# (see the verification loop for writes still in flight).
+# Values that could read as literals (camera "123", mark "None") stay inside dicts,
+# where Home Assistant keeps them as strings.
 mode: queued
 max: 100
 max_exceeded: warning
@@ -96,8 +99,12 @@ actions:
       reject_fields: !input priority_reject_fields
       debug: !input debug
       log_name: "blueprints.frigate_false_positive_filter.{{ this.entity_id }}"
-      event_id: "{{ trigger.payload_json.id | default('') | string }}"
-      message_camera: "{{ trigger.payload_json.camera | default('') | string }}"
+      msg: >-
+        {% set id = trigger.payload_json.id | default('') | string %}
+        {% set camera = trigger.payload_json.camera | default('') | string %}
+        {{ {'id': id, 'camera': camera,
+            'valid': id | regex_match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') and not id | is_number,
+            'shown': camera if camera | regex_match('^[A-Za-z0-9_-]{1,64}$') else ('nom invalide' if camera else '')} }}
       # Scope: one Frigate instance, the cameras it owns, never widened.
       scope: >-
         {% set selected = cfg_cameras if cfg_cameras is list else ([cfg_cameras] if cfg_cameras else []) %}
@@ -131,9 +138,7 @@ actions:
           message: "Configuration refusée, aucune écriture : {{ scope.error }}."
       - stop: Configuration invalide
 
-  - if: >-
-      {{ not (event_id | regex_match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'))
-         or (message_camera and message_camera not in scope.cameras) }}
+  - if: "{{ not msg.valid or (msg.camera and msg.camera not in scope.cameras) }}"
     then:
       # A lost selected camera is never replaced by a wider scope: say so every time.
       - if: "{{ debug or scope.missing }}"
@@ -144,24 +149,23 @@ actions:
               logger: "{{ log_name }}"
               message: >-
                 Ignoré : identifiant invalide ou caméra hors périmètre
-                ({{ message_camera or 'inconnue' }}){{ ' ; caméras choisies introuvables ou indisponibles : '
+                ({{ msg.shown or 'inconnue' }}){{ ' ; caméras choisies introuvables ou indisponibles : '
                 ~ scope.missing | join(', ') if scope.missing else '' }}.
       - stop: Hors périmètre
 
   - action: "rest_command.{{ api }}_event"
     data:
-      event_id: "{{ event_id }}"
+      event_id: "{{ msg.id }}"
     response_variable: read
     continue_on_error: true
 
   - variables:
       event: "{{ read.content if read is defined and read.status == 200 and read.content is mapping else {} }}"
-      camera: "{{ event.camera | default('') }}"
       identity_error: >-
         {% if not event %}lecture impossible (HTTP {{ read.status if read is defined else 'erreur' }})
-        {% elif event.id != event_id %}identifiant différent
-        {% elif camera not in scope.cameras %}caméra hors périmètre
-        {% elif message_camera and message_camera != camera %}caméra différente du message
+        {% elif event.id != msg.id %}identifiant différent
+        {% elif event.camera not in scope.cameras %}caméra hors périmètre
+        {% elif msg.camera and msg.camera != event.camera %}caméra différente du message
         {% endif %}
   - if: "{{ identity_error | trim != '' }}"
     then:
@@ -174,40 +178,36 @@ actions:
             data:
               level: "{{ 'info' if routine else 'warning' }}"
               logger: "{{ log_name }}"
-              message: "Objet {{ event_id }} non traité : {{ identity_error | trim }}."
+              message: "Objet {{ msg.id }} non traité : {{ identity_error | trim }}."
       - stop: Identité non vérifiée
 
   - variables:
-      description: "{{ event.data.description if event.data is mapping and event.data.description is string else '' }}"
-      decision: >-
+      plan: >-
+        {% set description = event.data.description if event.data is mapping and event.data.description is string else '' %}
         {% set answer = description | from_json(default=none) %}
-        {% if answer is not mapping or answer.description is not string %}inconnu
-        {% else %}
-          {% set ns = namespace(accept=false, reject=false) %}
+        {% set ns = namespace(accept=false, reject=false) %}
+        {% if answer is mapping and answer.description is string %}
           {% for key in accept_fields if key in answer and answer[key] is true %}{% set ns.accept = true %}{% endfor %}
           {% for key in reject_fields if key in answer and answer[key] is true %}{% set ns.reject = true %}{% endfor %}
-          {% if ns.accept %}accepter
-          {% elif ns.reject %}rejeter
-          {% elif event.label in answer and answer[event.label] is true %}accepter
-          {% elif event.label in answer and answer[event.label] is false %}rejeter
-          {% else %}inconnu
-          {% endif %}
+          {% set verdict = answer[event.label] if event.label in answer else none %}
+          {% set decision = 'accepter' if ns.accept else ('rejeter' if ns.reject else
+             ('accepter' if verdict is true else ('rejeter' if verdict is false else 'inconnu'))) %}
+        {% else %}
+          {% set decision = 'inconnu' %}
         {% endif %}
-      current: "{{ event.sub_label or '' }}"
-      target: >-
-        {% if current not in ['', fp_label] %}conflit
-        {% elif decision == 'rejeter' and current == '' %}{{ fp_label }}
-        {% elif decision == 'accepter' and current == fp_label %}{{ '' }}
-        {% else %}aucune{% endif %}
-      expected: "{{ current if target in ['conflit', 'aucune'] else target }}"
+        {% set current = event.sub_label or '' %}
+        {% set conflict = current not in ['', fp_label] %}
+        {% set value = fp_label if decision == 'rejeter' and current == '' else ('' if decision == 'accepter' and current == fp_label else none) %}
+        {{ {'decision': decision, 'conflict': conflict, 'write': value is not none and not conflict,
+            'value': value if value is not none else '', 'expected': current if value is none or conflict else value} }}
 
-  - if: "{{ target == 'conflit' }}"
+  - if: "{{ plan.conflict and (debug or plan.decision == 'rejeter') }}"
     then:
       - action: system_log.write
         data:
-          level: warning
+          level: "{{ 'warning' if plan.decision == 'rejeter' else 'info' }}"
           logger: "{{ log_name }}"
-          message: "Objet {{ event_id }} ({{ camera }}) : sous-étiquette étrangère conservée, aucune écriture."
+          message: "Objet {{ msg.id }} ({{ event.camera }}) : sous-étiquette étrangère conservée, aucune écriture."
   - if: "{{ debug }}"
     then:
       - action: system_log.write
@@ -215,28 +215,28 @@ actions:
           level: info
           logger: "{{ log_name }}"
           message: >-
-            Objet {{ event_id }} ({{ camera }}, {{ event.label }}) : décision {{ decision | trim }},
-            écriture {{ 'aucune' if target in ['conflit', 'aucune'] else ('retrait' if target == '' else 'marque') }}.
+            Objet {{ msg.id }} ({{ event.camera }}, {{ event.label }}) : décision {{ plan.decision }},
+            écriture {{ ('retrait' if plan.value == '' else 'marque') if plan.write else 'aucune' }}.
 
-  - if: "{{ target not in ['conflit', 'aucune'] }}"
+  - if: "{{ plan.write }}"
     then:
       - action: "rest_command.{{ api }}_sub_label"
         data:
-          event_id: "{{ event_id }}"
-          sub_label: "{{ target }}"
+          event_id: "{{ msg.id }}"
+          sub_label: "{{ plan.value }}"
         response_variable: written
         continue_on_error: true
-      - if: "{{ written is not defined or written.status != 200 }}"
+      # A 4xx is a refusal. A 5xx or no answer may still have been applied: verify it.
+      - if: "{{ written is defined and 400 <= written.status < 500 }}"
         then:
           - action: system_log.write
             data:
               level: warning
               logger: "{{ log_name }}"
-              message: >-
-                Objet {{ event_id }} : écriture refusée (HTTP {{ written.status if written is defined else 'erreur' }}),
-                aucune confirmation ni nouvel essai.
+              message: "Objet {{ msg.id }} : écriture refusée (HTTP {{ written.status }}), aucune confirmation ni nouvel essai."
           - stop: Écriture refusée
-      # Frigate applies the sub label asynchronously: confirm only once a read shows it.
+      # Frigate applies the sub label asynchronously: confirm only once a read shows it,
+      # and only then judge whether the description changed meanwhile.
       - variables:
           state: attente
       - repeat:
@@ -245,17 +245,15 @@ actions:
                 milliseconds: 500
             - action: "rest_command.{{ api }}_event"
               data:
-                event_id: "{{ event_id }}"
+                event_id: "{{ msg.id }}"
               response_variable: reread
               continue_on_error: true
             - variables:
                 state: >-
                   {% set e = reread.content if reread is defined and reread.status == 200 and reread.content is mapping else {} %}
-                  {% set d = e.data.description if e and e.data is mapping and e.data.description is string else '' %}
-                  {% if not e %}attente
-                  {% elif d != description %}remplacée
-                  {% elif (e.sub_label or '') == expected %}vérifiée
-                  {% else %}attente{% endif %}
+                  {% if not e or (e.sub_label or '') != plan.expected %}attente
+                  {% elif e.data is not mapping or e.data.description != event.data.description %}remplacée
+                  {% else %}vérifiée{% endif %}
           until: "{{ state != 'attente' or repeat.index >= 10 }}"
       - if: "{{ state != 'vérifiée' }}"
         then:
@@ -264,22 +262,24 @@ actions:
               level: "{{ 'info' if state == 'remplacée' else 'warning' }}"
               logger: "{{ log_name }}"
               message: >-
-                Objet {{ event_id }} : {{ 'description remplacée, la suivante sera évaluée'
-                if state == 'remplacée' else 'écriture non visible après 10 lectures' }} ; aucune confirmation.
+                Objet {{ msg.id }} : {{ 'écriture vérifiée mais description remplacée, la suivante sera évaluée'
+                if state == 'remplacée' else 'écriture non visible après 10 lectures (HTTP '
+                ~ (written.status if written is defined else 'sans réponse') ~ ')' }} ; aucune confirmation.
           - stop: État non vérifié
 
   - action: "rest_command.{{ api }}_review"
     data:
-      event_id: "{{ event_id }}"
+      event_id: "{{ msg.id }}"
     response_variable: review
     continue_on_error: true
   - variables:
-      review_id: >-
+      found: >-
         {% set r = review.content if review is defined and review.status == 200 and review.content is mapping else {} %}
-        {% if r and r.camera == camera and r.data is mapping and event_id in (r.data.detections | default([])) %}{{ r.id }}{% else %}{{ none }}{% endif %}
+        {% set ok = r and r.camera == event.camera and r.data is mapping and msg.id in (r.data.detections | default([])) %}
+        {{ {'review_id': r.id if ok else none} }}
   - action: mqtt.publish
     data:
       topic: "{{ mqtt_prefix }}/blueprints/objects/evaluated"
-      payload: "{{ {'event_id': event_id, 'review_id': review_id, 'camera': camera} | to_json }}"
+      payload: "{{ {'event_id': msg.id, 'review_id': found.review_id, 'camera': event.camera} | to_json }}"
       qos: 1
       retain: false

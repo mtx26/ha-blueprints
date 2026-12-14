@@ -70,7 +70,9 @@ class FrigateSim:
         self.pending: dict[str, list] = {}
         self.log: list[dict] = []
         self.knobs = {"get_status": 200, "post_status": 200, "review_status": None,
-                      "visible_after_reads": 0, "replace_description_after_post": None}
+                      "visible_after_reads": 0, "replace_description_after_post": None,
+                      # Write applied, but the answer is lost: an error status, or a delay past the client timeout.
+                      "status_after_apply": 200, "delay_after_apply": 0}
         self.knobs.update(knobs)
         self.cache: dict[str, tuple] = {}
 
@@ -140,6 +142,10 @@ class FrigateSim:
         if self.knobs["replace_description_after_post"] is not None:
             self.events[event_id]["data"]["description"] = self.knobs["replace_description_after_post"]
             self.knobs["replace_description_after_post"] = None
+        if self.knobs["delay_after_apply"]:
+            await asyncio.sleep(self.knobs["delay_after_apply"])
+        if self.knobs["status_after_apply"] != 200:
+            return web.json_response({"success": False}, status=self.knobs["status_after_apply"])
         return web.json_response({"success": True, "message": f"Event {event_id} sub label set to {value}"})
 
     async def get_review(self, request: web.Request) -> web.Response:
