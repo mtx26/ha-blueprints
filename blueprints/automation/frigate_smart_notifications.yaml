@@ -111,10 +111,11 @@ blueprint:
           selector:
             text: {}
         review_url:
-          name: Page of a review
+          name: Page that plays a review
           description: >-
-            Opened by touching the notification. Empty: the review's preview
-            served by Home Assistant. Placeholders {review_id}, {camera},
+            Opened by the Video button: a page you allow that plays the exact
+            review. Empty: no Video button (Home Assistant serves no review
+            video without a login). Placeholders {review_id}, {camera},
             {client_id}.
           default: ""
           selector:
@@ -314,7 +315,7 @@ blueprint:
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
-                  label: Video button (clip of the shown object)
+                  label: Video button (needs the page that plays a review)
                   default: true
                   selector:
                     boolean: {}
@@ -416,6 +417,12 @@ variables:
     {{ {'camera': c | default('', true) | string} }}
 
 actions:
+  - if: "{{ states.script.frigate_smart_notifications_send is none or states.script.frigate_smart_notifications_timer is none }}"
+    then:
+      - stop: >-
+          script.frigate_smart_notifications_send or _timer is missing: add the
+          package examples/packages/frigate_smart_notifications.yaml
+        error: true
   # Read here, not with the trigger: a queued run must see the state the previous run left.
   - variables:
       now_ts: "{{ as_timestamp(now()) }}"
@@ -448,6 +455,23 @@ actions:
                   labels=((base.get('labels') or []) + ((d.objects or []) | map('replace', '-verified', '') | list)) | unique | list,
                   start=a.start_time, end=a.end_time, seen=now_ts) }}
         {% else %}{{ old }}{% endif %}
+  # A confirmation is kept at once: its review may become a candidate later (detection promoted).
+  - if: "{{ trigger.id == 'evaluated' and eid != '' }}"
+    then:
+      - event: frigate_smart_notifications_store
+        event_data:
+          key: "{{ key }}"
+          value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
+      - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == store.v + 1 }}"
+        timeout: 5
+  # A message about an unknown review on a camera no rule takes: nothing to read.
+  - condition: >-
+      {% set ns = namespace(ok=false) %}
+      {% for r in rules_in if r.get('enabled', true)
+                              and ((r.get('cameras') or []) | count == 0 or cams.get(msg.camera) in r.get('cameras')) %}
+        {% set ns.ok = true %}
+      {% endfor %}
+      {{ rv is mapping or msg.camera == '' or ns.ok }}
   # The object's review, unknown here: ask Frigate (404 until the review exists, then its message comes).
   - if: "{{ rv is not mapping and rid == '' and eid != '' }}"
     then:
@@ -483,13 +507,7 @@ actions:
       rid: "{{ rid or (api_review.id | string if rv is mapping and api_review is defined and api_review is mapping else '') }}"
   - if: "{{ rv is not mapping }}"
     then:
-      # No review yet: keep the confirmation, the review's message brings the object back.
-      - if: "{{ trigger.id == 'evaluated' }}"
-        then:
-          - event: frigate_smart_notifications_store
-            event_data:
-              key: "{{ key }}"
-              value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
+      # No review yet: the confirmation is kept, the review's message brings the object back.
       - stop: No review for this message
   - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 }}"
   - condition: >-
@@ -645,6 +663,9 @@ actions:
         {%- endfor -%}
         {%- set deadline = (ns.t0 or now_ts) + max_wait | float(8) -%}
         {#- Phones: highest level allowed; content of the first allowed rule at that level. -#}
+        {#- Short and stable: apns-collapse-id takes 64 bytes at most. -#}
+        {%- set tag = 'frigate-' ~ instance[-8:] ~ '-' ~ rid -%}
+        {%- set tag = tag if tag | length <= 64 else 'frigate-' ~ (instance ~ '-' ~ rid) | md5 -%}
         {%- set p = namespace(actions=[], phones={}, timer=none) -%}
         {%- for dev in ns.rules | map(attribute='devices') | sum(start=[]) | unique -%}
           {%- set mine = ns.rules | selectattr('devices', 'contains', dev) | rejectattr('status', 'eq', 'no match') | list -%}
@@ -655,7 +676,7 @@ actions:
           {%- if mine | count > 0 and mine | rejectattr('status', 'eq', 'rejected') | list | count == 0 -%}
             {%- if shown -%}
               {%- set p.actions = p.actions + [{'device': dev, 'kind': 'withdraw', 'service': phones[dev],
-                                                'data': {'message': 'clear_notification', 'data': {'tag': 'frigate-' ~ instance ~ '-' ~ rid}}}] -%}
+                                                'data': {'message': 'clear_notification', 'data': {'tag': tag}}}] -%}
               {%- set rec.v = dict(prev, active=false, at=now_ts) -%}
             {%- endif -%}
           {%- elif ok | count > 0 -%}
@@ -674,14 +695,12 @@ actions:
             {%- endfor -%}
             {%- set title = fill.t or cam_name -%}
             {%- set message = fill.m or text or objs or cam -%}
-            {%- set tag = 'frigate-' ~ instance ~ '-' ~ rid -%}
-            {%- set review_page = (review_url or '/api/frigate/{client_id}/notifications/{review_id}/review_preview.gif')
-                                  | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
+            {%- set preview = '/api/frigate/' ~ client_id ~ '/notifications/' ~ rid ~ '/review_preview.gif' -%}
             {%- set live = 'entity_id:' ~ cams[cam] -%}
-            {%- set tap = {'review': review_page, 'live': live}.get(r.get('tap_action') or 'review') -%}
-            {#- Served without login by the integration's notification proxy (its /vod/ needs a login). -#}
-            {%- set video = '/api/frigate/' ~ client_id ~ '/notifications/' ~ (cr.image or rv.detections | first) ~ '/' ~ cam ~ '/clip.mp4' -%}
-            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if r.get('video_button', true) else [])
+            {%- set tap = {'review': preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
+            {#- The exact review only, never an object's clip; HA's /vod/ needs a login. -#}
+            {%- set video = review_url | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
+            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and r.get('video_button', true) else [])
                               + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
             {%- set data = {'tag': tag, 'group': 'frigate-' ~ cam} -%}
             {%- if r.get('show_image', true) and cr.image -%}
@@ -749,7 +768,7 @@ actions:
         {% endfor %}
         {{ ns.d }}
       new_store: >-
-        {{ {'v': store.v + 1, 'reviews': reviews,
+        {{ {'v': store.v + 2, 'reviews': reviews,
             'evaluated': dict(evaluated | dictsort | selectattr('1', 'ge', now_ts - keep) | list)} }}
   - event: frigate_smart_notifications_store
     event_data:

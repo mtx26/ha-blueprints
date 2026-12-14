@@ -73,10 +73,10 @@ script:
           review_id: "{{ review_id }}"
   # Sends one notification. Started apart by the automation: a phone whose
   # notify action is missing (no push, disabled) fails here alone, after the
-  # automation has kept its state.
+  # automation has kept its state. Queued: sends keep their order.
   frigate_smart_notifications_send:
     alias: Frigate Smart Notifications send
-    mode: parallel
+    mode: queued
     max: 200
     fields:
       service:
