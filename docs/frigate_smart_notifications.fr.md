@@ -163,7 +163,10 @@ renseigné : il ouvre cette page, qui lit la revue exacte (la future galerie,
 d'un objet n'est jamais proposé à la place. Le bouton Direct ouvre la caméra
 (`entity_id:camera.x`). Le `tag` est court et stable
 (`frigate-<8 derniers caractères de l'instance>-<revue>`, 64 octets au plus,
-limite d'iOS).
+limite d'iOS ; au-delà, `frigate-` suivi d'une empreinte md5). Les envois passent
+par une file unique (`script.frigate_smart_notifications_send`, `mode: queued`) :
+ils partent dans l'ordre, mais un relais push lent retarde les suivants,
+jusqu'à 10 s par envoi (délai de `mobile_app`).
 
 ## Choix par défaut
 

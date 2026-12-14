@@ -155,7 +155,10 @@ set: it opens that page, which plays the exact review (the coming gallery,
 clip is never offered instead. The Live button opens the camera
 (`entity_id:camera.x`). The `tag` is short and stable
 (`frigate-<last 8 characters of the instance>-<review>`, 64 bytes at most,
-iOS's limit).
+iOS's limit; beyond that, `frigate-` followed by an md5 digest). Sends go
+through a single queue (`script.frigate_smart_notifications_send`,
+`mode: queued`): they leave in order, but a slow push relay delays the next
+ones, by up to 10 s per send (`mobile_app`'s timeout).
 
 ## Defaults
 
