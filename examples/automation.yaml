@@ -1,0 +1,13 @@
+# Example automation created from BP1 (fictitious identifiers; the UI fills them in).
+- alias: Frigate - filtrage IA des faux positifs
+  use_blueprint:
+    path: mtx26/frigate_false_positive_filter.yaml
+    input:
+      frigate_instance: 01JEXAMPLEFRIGATEENTRY0000
+      cameras: [camera.front, camera.garden]
+      api_connection: frigate_api
+      mqtt_prefix: frigate
+      false_positive_label: false_positive
+      priority_accept_fields: [delivery, emergency]
+      priority_reject_fields: [ignore, false_alarm]
+      debug: false
