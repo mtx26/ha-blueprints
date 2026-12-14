@@ -5,8 +5,9 @@
 Blueprint Home Assistant qui notifie les revues Frigate sur les téléphones
 (application Companion) selon des règles répétables. Il fonctionne avec toute
 caméra Frigate, seul ou avec le blueprint de filtrage IA des faux positifs
-(BP1). Il ne valide aucune classe, n'écrit aucune étiquette dans Frigate et
-n'appelle jamais de fournisseur IA.
+([BP1, « Frigate AI object filter »](bp1.fr.md)). Il ne valide aucune classe,
+n'écrit aucune étiquette dans Frigate et n'appelle jamais de fournisseur IA.
+Suivi : [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 
 [![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_smart_notifications.yaml)
 
@@ -15,6 +16,12 @@ n'appelle jamais de fournisseur IA.
 - Home Assistant 2026.12 ou plus récent, MQTT configuré sur le broker de
   Frigate, intégration Frigate (caméras enregistrées dans HA).
 - Application Companion sur chaque téléphone destinataire.
+- Relais de notifications de l'intégration Frigate activé (option
+  « Enable the unauthenticated notification event proxy », active par
+  défaut) : l'image et l'aperçu de revue des notifications passent par lui.
+- Pour les descriptions et les priorités : l'IA générative de Frigate,
+  réglée pour répondre selon la [réponse JSON attendue](bp1.fr.md#réponse-json-attendue).
+  Sans IA, voir **Attente** plus bas.
 - Deux paquets YAML, une seule fois (un blueprint ne peut créer ni commande
   REST, ni capteur, ni script) :
   - [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
@@ -46,57 +53,63 @@ Le paquet exclut aussi de l'historique le capteur d'état et ses événements
 (`recorder: exclude:`, fusionné avec votre configuration) : l'état dépasse la
 taille que l'historique accepte, et il est conservé par le capteur lui-même.
 
+Seconde instance Frigate : copier le bloc de `frigate_api.yaml` avec un autre
+préfixe et ajouter [`examples/frigate_smart_notifications/second_instance_package.yaml`](../examples/frigate_smart_notifications/second_instance_package.yaml),
+puis créer une automatisation par instance (préfixe de connexion et préfixe
+MQTT de l'instance).
+
 ## Configuration
 
 Une automatisation vise une instance Frigate. Elle contient autant de règles
 que nécessaire ; chaque règle active est évaluée.
 
-### Réglages généraux (champs 1 à 7)
+Le formulaire est en anglais. Les tableaux donnent ses libellés, dans
+l'ordre et sans leur précision entre parenthèses, et la clé YAML de chaque
+champ ; le guide désigne les champs par leur clé.
 
-| N° | Champ (clé YAML) | Défaut |
+### Réglages généraux
+
+| Section | Libellé du formulaire | Clé | Défaut |
+|---|---|---|---|
+| General settings | Frigate instance | `frigate_instance` | obligatoire |
+| General settings | Exclude false positives | `exclude_false_positives` | non |
+| General settings | Object filter automation (optional) | `bp1_automation` | vide ; si renseignée, l'exclusion est suspendue tant qu'elle n'est pas `on` |
+| General settings | Quiet notification updates | `silent_updates` | oui |
+| Advanced settings (repliée) | Longest wait before notifying (seconds) | `max_wait` | 8 s |
+| Advanced settings | When the object filter blueprint does not answer | `no_confirmation` | `allow_unmarked` (autoriser les objets non marqués) ; `suspend` |
+| Advanced settings | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
+| Advanced settings | Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` |
+| Advanced settings | Frigate API connection | `api_connection` | `frigate_api`, comme dans BP1 |
+| Advanced settings | False positive mark | `false_positive_label` | `false_positive`, la marque de BP1 |
+| Advanced settings | Page of the camera's reviews | `review_url` | vide : pas de bouton Video |
+
+### Règles (section Rules)
+
+| Libellé du formulaire | Clé | Défaut |
 |---|---|---|
-| 1 | Instance Frigate (`frigate_instance`) | obligatoire |
-| 2 | Exclure les faux positifs (`exclude_false_positives`) | non |
-| 3 | Actualisation silencieuse (`silent_updates`) | oui |
-| 4 | Délai maximal avant notification (`max_wait`, avancé) | 8 s |
-| 5 | Si le blueprint de filtrage ne répond pas (`no_confirmation`, avancé) | autoriser les objets non marqués |
-| 6 | Délai minimal entre actualisations (`min_update_interval`, avancé) | 2 s |
-| 7 | Préfixe MQTT (`mqtt_prefix`, avancé) | `frigate` |
-
-Réglages hors des 37 champs, imposés par les limites de HA :
-`bp1_automation` (automatisation BP1 facultative : tant qu'elle n'est pas
-`on`, l'exclusion est suspendue), `api_connection` (préfixe des commandes
-REST de l'instance, `frigate_api`, comme dans BP1), `false_positive_label`
-(marque de BP1, `false_positive`) et `review_url` (page des revues de la
-caméra, pour le bouton Vidéo).
-
-### Règles (champs 8 à 37)
-
-| N° | Clé | Défaut |
-|---|---|---|
-| 8 | `name` | obligatoire |
-| 9 | `enabled` | oui |
-| 10 | `cameras` | vide = toutes les caméras de l'instance |
-| 11 | `severities` | `[alert]` |
-| 12 | `objects` | vide = tous |
-| 13 | `priority_fields` | `[delivery]` |
-| 14 | `presence` | `always` ; `any_present`, `none_present`, `all_present`, `any_absent` |
-| 15 | `presence_zone` | `zone.home` |
-| 16 | `people` | vide = toutes les entités `person` |
-| 17 | `days` | les sept jours |
-| 18-19 | `start_time`, `end_time` | 00:00 et 00:00 (journée complète) |
-| 20 | `cooldown` | 10 min |
-| 21 | `shared_cooldown` | oui |
-| 22 | `cooldown_per_object` | non |
-| 23 | `wait_for_ai` | oui |
-| 24-26 | `priority_ignores_hours`, `_presence`, `_cooldown` | oui |
-| 27 | `renotify_on_priority` | oui |
-| 28 | `devices` | obligatoire |
-| 29 | `critical` | `never` ; `priority`, `always` |
-| 30-31 | `show_image`, `show_description` | oui |
-| 32 | `tap_action` | `review` ; `live`, `none` |
-| 33-34 | `video_button`, `live_button` | oui |
-| 35-37 | `title`, `message`, `sound` | automatiques |
+| Name | `name` | obligatoire |
+| Enabled | `enabled` | oui |
+| Cameras | `cameras` | vide = toutes les caméras de l'instance |
+| Review types | `severities` | `[alert]` |
+| Objects | `objects` | vide = tous |
+| AI priority fields | `priority_fields` | `[delivery]` |
+| Presence condition | `presence` | `always` ; `any_present`, `none_present`, `all_present`, `any_absent` |
+| Presence zone | `presence_zone` | `zone.home` |
+| People | `people` | vide = toutes les entités `person` |
+| Active days | `days` | les sept jours |
+| Start, End | `start_time`, `end_time` | 00:00 et 00:00 (journée complète) |
+| Delay between notifications (minutes) | `cooldown` | 10 min |
+| Delay shared by the rule's cameras | `shared_cooldown` | oui |
+| Separate delay per object type | `cooldown_per_object` | non |
+| Wait for the AI description | `wait_for_ai` | oui ; à désactiver sans IA |
+| Priority ignores the hours, presence, the delay | `priority_ignores_hours`, `_presence`, `_cooldown` | oui |
+| Ring again once when the priority rises | `renotify_on_priority` | oui |
+| Phones (Companion app) | `devices` | obligatoire |
+| Critical notification | `critical` | `never` ; `priority`, `always` |
+| Show an image, Show the AI description | `show_image`, `show_description` | oui |
+| Touching the notification opens | `tap_action` | `review` ; `live`, `none` |
+| Video button, Live button | `video_button`, `live_button` | oui |
+| Title, Message, Sound | `title`, `message`, `sound` | automatiques |
 
 Le titre et le message acceptent `{camera}`, `{objects}`, `{description}` et
 `{level}` : une valeur d'une règle répétable n'est pas un modèle Jinja.
@@ -109,7 +122,8 @@ Exemples : [`examples/frigate_smart_notifications/`](../examples/frigate_smart_n
 (descriptions IA) et, si l'exclusion est active,
 `{préfixe}/blueprints/objects/evaluated` (confirmations de BP1). Ils peuvent
 arriver dans n'importe quel ordre. Chaque message relit les objets de la
-revue dans l'API (`/api/event_ids`), une fois pour toutes les règles. La revue
+revue dans l'API (`/api/event_ids`, 50 objets au plus par revue), une fois
+pour toutes les règles. La revue
 elle-même n'est lue (`/api/review/...`) que si l'automatisation ne la connaît
 pas encore. Une revue qu'aucune règle ne concerne n'est pas conservée ; une
 revue inconnue terminée depuis plus d'une minute n'est jamais notifiée.
@@ -120,44 +134,46 @@ seule échéance (8 s) est fixée. La règle attend la description de ses objets
 (si `wait_for_ai`) et la confirmation de BP1 (si l'exclusion est active) ;
 elle notifie dès que tout est là, au plus tard à l'échéance. Une mise à jour ne
 repousse pas l'échéance. Sans description, l'alerte reste classique, sans
-priorité inventée.
+priorité inventée. Sans IA générative dans Frigate, désactiver `wait_for_ai`
+dans chaque règle ; sinon chaque notification attend `max_wait` (8 s).
 
 **Objets** : avec l'exclusion, un objet portant la marque est écarté ; sans
-confirmation à l'échéance, le champ 5 s'applique. Une réponse API incomplète
+confirmation à l'échéance, `no_confirmation` s'applique. Une réponse API incomplète
 n'est jamais un rejet. En mode autonome, les marques sont ignorées.
 
 **Priorité** : un champ de `priority_fields` égal au booléen JSON `true` dans
 la description d'un objet admissible. Une chaîne `"true"`, un nombre ou un
-champ absent ne donnent aucune priorité. Un objet marqué ne priorise rien.
+champ absent ne donnent aucune priorité. Avec l'exclusion, un objet marqué ne
+priorise rien.
 
 **Texte affiché** : la phrase `description` du JSON, ou une phrase libre.
 Jamais de JSON brut : un JSON invalide ou entre balises garde le texte de
 l'alerte classique (les objets).
 
 **Filtres** : horaires, présence, délai entre notifications ; une priorité
-les ignore selon les champs 24 à 26. Le son critique ne contourne aucun
+les ignore selon `priority_ignores_hours`, `_presence` et `_cooldown`. Le son critique ne contourne aucun
 filtre.
 
 **Par téléphone** : le niveau le plus élevé parmi les règles autorisées ; le
 contenu de la première règle autorisée à ce niveau, dans l'ordre du
 formulaire ; le son critique si une règle autorisée le demande. Une
-notification par instance, revue et téléphone (même `tag`). Chaque envoi part
-dans un script à part (`script.frigate_smart_notifications_send`), après
-l'enregistrement de l'état : un téléphone sans action de notification (sans
-push, désactivé) échoue seul, dans le journal, sans faire resonner les autres.
+notification par instance, revue et téléphone (même `tag`). Les envois partent
+après l'enregistrement de l'état, par le script d'envoi décrit plus bas.
 
 | Transition | Résultat |
 |---|---|
 | Aucun envoi → règle autorisée | Premier envoi, même tardif |
-| Normale → prioritaire | Une seule nouvelle sonnerie par revue (champ 27) |
+| Normale → prioritaire | Une seule nouvelle sonnerie par revue et par téléphone (`renotify_on_priority`) |
 | Prioritaire → normale | Jamais de son ; actualisation silencieuse si activée |
-| Contenu modifié | Actualisation silencieuse (champs 3 et 6) ; doublons ignorés |
+| Contenu modifié | Actualisation silencieuse (`silent_updates`, `min_update_interval`) ; doublons ignorés |
 | Tous les objets pertinents marqués | Retrait (exclusion active, aucune autre règle ne la garde) |
 | Marque retirée ensuite | Nouvel examen, nouvel envoi |
 
 **Clic et boutons** : le clic ouvre l'aperçu de la revue exacte, servi par
-l'intégration Frigate de HA. Le bouton Vidéo n'existe que si `review_url` est
-renseigné. Avec Advanced Camera Card, sans modifier la carte :
+l'intégration Frigate de HA. Les boutons s'appellent « Live » et « Video »,
+en anglais sur le téléphone. Le bouton « Video » n'existe que si `review_url`
+est renseigné ; ce champ accepte `{camera}`, `{review_id}` et `{client_id}`.
+Avec Advanced Camera Card, sans modifier la carte :
 
 ```text
 /lovelace/<tableau>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
@@ -167,26 +183,31 @@ Cette page ouvre la **dernière revue de la caméra**, qui n'est pas forcément
 celle de la notification si une activité a suivi. Les caméras de la carte
 doivent avoir `id: <nom Frigate>` (`{camera}` est le nom de la caméra dans
 Frigate). C'est un chemin relatif : il s'ouvre dans l'application, avec sa
-session. Sinon, aucun bouton Vidéo : HA ne sert la vidéo d'une revue
+session. Sinon, aucun bouton « Video » : HA ne sert la vidéo d'une revue
 (`/api/frigate/<client_id>/vod/...`) qu'à un utilisateur connecté, et le clip
-d'un objet n'est jamais proposé à la place. Le bouton Direct ouvre la caméra
+d'un objet n'est jamais proposé à la place. Le bouton « Live » ouvre la caméra
 (`entity_id:camera.x`). Le `tag` est court et stable
 (`frigate-<8 derniers caractères de l'instance>-<revue>`, 64 octets au plus,
-limite d'iOS ; au-delà, `frigate-` suivi d'une empreinte md5). Les envois passent
-par une file unique (`script.frigate_smart_notifications_send`, `mode: queued`) :
-ils partent dans l'ordre, mais un relais push lent retarde les suivants,
-jusqu'à 10 s par envoi (délai de `mobile_app`).
+limite d'iOS ; au-delà, `frigate-` suivi d'une empreinte md5).
+
+**Script d'envoi** : chaque envoi part dans le script
+`script.frigate_smart_notifications_send` (`mode: queued`), après
+l'enregistrement de l'état. Un téléphone sans action de notification (sans
+push, désactivé) échoue seul, dans le journal, sans faire sonner à nouveau les
+autres téléphones. Les envois partent dans l'ordre, mais un relais push lent
+retarde les suivants, jusqu'à 10 s par envoi (délai de `mobile_app` dans
+Home Assistant 2026.12.2).
 
 ## Choix par défaut
 
 | Question | Défaut retenu | Autres options |
 |---|---|---|
-| Départ du délai entre notifications | Premier envoi effectif de la règle pour une revue ; ni les mises à jour ni les détections suivantes ne le prolongent ; une revue retirée (tout marqué) ne compte pas | Dernière détection (comportement de l'intégration Netvue) |
+| Départ du délai entre notifications | Premier envoi effectif de la règle pour une revue ; ni les mises à jour ni les détections suivantes ne le prolongent ; une revue retirée (tout marqué) ne compte pas | Dernière détection |
 | Deux règles au même niveau | Contenu de la première règle de la liste du formulaire ; son critique si une règle autorisée le demande | Fusionner les contenus |
-| Seconde hausse de priorité | Une seule sonnerie prioritaire par revue et téléphone ; ensuite actualisation silencieuse. Champ 27 désactivé : aucune seconde sonnerie | Sonner à chaque hausse |
+| Seconde hausse de priorité | Une seule sonnerie prioritaire par revue et téléphone ; ensuite actualisation silencieuse. `renotify_on_priority` désactivé : aucune seconde sonnerie | Sonner à chaque hausse |
 | Jours et minuit | Le jour coché est celui du début de la plage (22 h-7 h le vendredi couvre samedi 3 h) | Jour civil courant |
 | Présence inconnue | Une personne indisponible n'est pas dans la zone : avec « toutes présentes », elle bloque l'envoi | La compter présente |
-| API coupée avec l'exclusion | Sans réponse ni confirmation à l'échéance, le champ 5 décide : `allow_unmarked` (défaut) envoie l'alerte d'un objet dont la marque est inconnue | `suspend` : rien n'est envoyé sans confirmation ni réponse (strict) |
+| API coupée avec l'exclusion | Sans réponse ni confirmation à l'échéance, `no_confirmation` décide : `allow_unmarked` (défaut) envoie l'alerte d'un objet dont la marque est inconnue | `suspend` : rien n'est envoyé sans confirmation ni réponse (strict) |
 | Revue encore absente (404) | Attendre le message de la revue, qui la fait connaître | Relire l'API à part |
 
 ## Limites
@@ -200,8 +221,9 @@ jusqu'à 10 s par envoi (délai de `mobile_app`).
 - Le formulaire répétable de HA permet d'ajouter, modifier, réordonner et
   supprimer une règle, pas de la dupliquer (copie en YAML). Une nouvelle règle
   reçoit tous les défauts ; une règle écrite en YAML sans une clé l'affiche
-  vide alors que le blueprint applique le défaut. HA accepte une règle sans
-  téléphone (`devices: []`) : elle n'envoie rien (statut `no phone`).
+  vide alors que le blueprint applique le défaut. Une règle écrite en YAML
+  sans téléphone (`devices: []`) est chargée : elle n'envoie rien (statut
+  `no phone`, cas R6 des tests).
 - Une caméra dont l'entité est indisponible n'est pas notifiée (jamais
   d'élargissement de la sélection).
 - Deux automatisations qui visent le même téléphone et la même revue
@@ -214,4 +236,8 @@ jusqu'à 10 s par envoi (délai de `mobile_app`).
   ouverture de l'aperçu, de la page `review_url` et `entity_id:` sont à vérifier sur les appareils.
 - Android, à vérifier : après un balayage de la notification, une
   actualisation silencieuse (`alert_once`) recrée une notification qui peut
-  sonner. Hypothèse non testée ; désactiver le champ 3 l'évite.
+  sonner. Hypothèse non testée ; désactiver `silent_updates` l'évite.
+- Niveau de preuve : testé dans un Home Assistant 2026.12.2 jetable, avec une
+  API Frigate simulée d'après le code de Frigate 0.18.4, des téléphones
+  simulés et BP1 simulé par ses messages ([tests](frigate_smart_notifications-tests.md)) ;
+  ni Frigate réel, ni BP1 réel couplé, ni téléphone réel.

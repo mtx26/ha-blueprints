@@ -386,7 +386,7 @@ async def s03(s):
             "ring, one critical rise, duplicate ignored, quiet fall, no second rise")
 
 
-@scenario("S04", "Actualisations à moins de 2 s", "#25 champ 6")
+@scenario("S04", "Actualisations à moins de 2 s", "#25 min_update_interval")
 async def s04(s):
     review("a", "r04", "cam_a", [("e04", "person")])
     describe("a", "e04", {"description": "Première", "person": True})
@@ -449,7 +449,7 @@ async def s07(s):
     s.check(len(got) == 1 and 4.5 <= s.t(got[0]["t"]) <= 6.5, "one send when BP1 confirms (about 5 s)")
 
 
-@scenario("S08", "Filtre actif, BP1 absent", "#25 champ 5 par défaut, 8 s")
+@scenario("S08", "Filtre actif, BP1 absent", "#25 no_confirmation par défaut, 8 s")
 async def s08(s):
     review("b", "r08", "cam_a", [("e08", "person")])
     await s.at(3)
@@ -675,17 +675,17 @@ async def numeric(s, rid, cam):
     s.record(rid, "1765700000000")
 
 
-@scenario("S22", "Id numérique, téléphone sans notify", "revue : bloquant 1, important 4")
+@scenario("S22", "Id numérique, téléphone sans notify", "identifiant d'automatisation numérique, téléphone sans action de notification")
 async def s22(s):
     await numeric(s, "r22", "cam_e")
 
 
-@scenario("S24", "Caméra nommée « 5 »", "revue : mineur, noms de caméra numériques")
+@scenario("S24", "Caméra nommée « 5 »", "noms de caméra numériques")
 async def s24(s):
     await numeric(s, "r24", "5")
 
 
-@scenario("S23", "Plus de 30 revues, revue ancienne inconnue", "revue : important 3")
+@scenario("S23", "Plus de 30 revues, revue ancienne inconnue", "plafond de 30 revues, revue inconnue terminée")
 async def s23(s):
     review("a", "r23", "cam_b", [("e23", "person")])
     describe("a", "e23", {"description": "Passage"})
@@ -711,7 +711,7 @@ async def s23(s):
     s.record("r23")
 
 
-@scenario("S25", "Script d'envoi absent", "revue : M-1")
+@scenario("S25", "Script d'envoi absent", "script d'envoi absent : arrêt avec erreur")
 async def s25(s):
     await cmd(remove="script.frigate_smart_notifications_send")
     review("a", "r25", "cam_a", [("e25", "person")])
@@ -723,7 +723,7 @@ async def s25(s):
     s.record("r25")
 
 
-@scenario("S26", "Confirmation BP1 pendant une détection, puis promotion", "revue : M-2, #37")
+@scenario("S26", "Confirmation BP1 pendant une détection, puis promotion", "#37 confirmation gardée jusqu'à la promotion")
 async def s26(s):
     review("b", "r26", "cam_a", [("e26", "person")], severity="detection")
     describe("b", "e26", {"description": "Passage"})

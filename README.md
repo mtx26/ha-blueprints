@@ -3,9 +3,15 @@ Blueprints Home Assistant pour Frigate • Filtrage des faux positifs et notific
 
 | Blueprint | Rôle | Guide |
 |---|---|---|
-| [BP1 — filtrage IA des faux positifs](blueprints/automation/frigate_false_positive_filter.yaml) | Marque ou démarque chaque objet Frigate d'après le verdict JSON de l'IA, vérifie, puis publie `{prefix}/blueprints/objects/evaluated` | [Français](docs/bp1.fr.md) · [English](docs/bp1.en.md) |
-| [BP2 — notifications intelligentes](blueprints/automation/frigate_smart_notifications.yaml) | Une notification par revue Frigate et par téléphone selon des règles (caméras, objets, présence, horaires, priorités lues dans la description IA) ; retrait des faux positifs marqués par BP1, facultatif | [Français](docs/frigate_smart_notifications.fr.md) · [English](docs/frigate_smart_notifications.en.md) |
+| [BP1 — Frigate AI object filter](blueprints/automation/frigate_false_positive_filter.yaml) | Marque ou démarque chaque objet Frigate d'après le verdict JSON de l'IA, vérifie, puis publie `{prefix}/blueprints/objects/evaluated` | [Français](docs/bp1.fr.md) · [English](docs/bp1.en.md) |
+| [BP2 — Frigate Smart Notifications](blueprints/automation/frigate_smart_notifications.yaml) | Une notification par revue Frigate et par téléphone selon des règles (caméras, objets, présence, horaires, priorités lues dans la description IA) ; retrait des faux positifs marqués par BP1, facultatif | [Français](docs/frigate_smart_notifications.fr.md) · [English](docs/frigate_smart_notifications.en.md) |
 
-Prérequis : [`examples/packages/frigate_api.yaml`](examples/packages/frigate_api.yaml), partagé par les deux blueprints ; BP2 ajoute [`examples/packages/frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml). Chaque blueprint fonctionne seul.
+Requis : Home Assistant 2025.4 ou plus récent pour BP1, 2026.12 ou plus récent pour BP2 ; intégration Frigate ; MQTT sur le broker de Frigate ; le paquet [`examples/packages/frigate_api.yaml`](examples/packages/frigate_api.yaml), partagé par les deux blueprints ; BP2 ajoute [`examples/packages/frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml). Chaque blueprint fonctionne seul. Commencer par le guide du blueprint voulu. Les formulaires des blueprints sont en anglais.
 
 Tests : [`tests/README.md`](tests/README.md) (BP1), [`docs/frigate_smart_notifications-tests.md`](docs/frigate_smart_notifications-tests.md) (BP2).
+
+## English
+
+Home Assistant blueprints for Frigate: AI false positive filtering (BP1) and review notifications (BP2).
+
+Requires Home Assistant 2025.4 or later for BP1, 2026.12 or later for BP2; the Frigate integration; MQTT on Frigate's broker; the [`examples/packages/frigate_api.yaml`](examples/packages/frigate_api.yaml) package, shared by both blueprints; BP2 adds [`examples/packages/frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml). Each blueprint works alone. Start with the guide of the blueprint you want: [BP1](docs/bp1.en.md), [BP2](docs/frigate_smart_notifications.en.md). Test reports are in French.

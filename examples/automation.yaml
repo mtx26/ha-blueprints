@@ -1,5 +1,5 @@
 # Example automation created from BP1 (fictitious identifiers; the UI fills them in).
-- alias: Frigate - filtrage IA des faux positifs
+- alias: Frigate AI object filter
   use_blueprint:
     path: mtx26/frigate_false_positive_filter.yaml
     input:
