@@ -9,7 +9,7 @@ Ce blueprint d'automatisation lit le verdict JSON que l'IA de Frigate enregistre
 | Élément | Version testée | Rôle |
 |---|---|---|
 | Home Assistant | 2026.12.2 | `min_version` déclarée : 2025.4 (portée des variables), non testée |
-| Intégration Frigate (HACS) | 5.16.0 | Sélecteurs d'instance et de caméras |
+| Intégration Frigate (Marketplace, ex-HACS) | 5.16.0 | Sélecteurs d'instance et de caméras |
 | MQTT dans Home Assistant | — | Même broker que Frigate |
 | Frigate | 0.18.4 | Descriptions IA par objet en JSON (voir ci-dessous) |
 | Paquet `rest_command` | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Lecture de l'événement et de sa revue, écriture de la sous-étiquette |

@@ -9,7 +9,7 @@ This automation blueprint reads the JSON verdict that Frigate's AI saves for eac
 | Item | Tested version | Purpose |
 |---|---|---|
 | Home Assistant | 2026.12.2 | Declared `min_version`: 2025.4 (variable scoping), untested |
-| Frigate integration (HACS) | 5.16.0 | Instance and camera selectors |
+| Frigate integration (Marketplace, formerly HACS) | 5.16.0 | Instance and camera selectors |
 | MQTT in Home Assistant | — | Same broker as Frigate |
 | Frigate | 0.18.4 | Per-object AI descriptions as JSON (see below) |
 | `rest_command` package | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Reads the event and its review, writes the sub label |
