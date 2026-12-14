@@ -1,0 +1,182 @@
+# Frigate Smart Notifications (BP2)
+
+[Français](frigate_smart_notifications.fr.md) · [Tests (French)](frigate_smart_notifications-tests.md)
+
+Home Assistant blueprint that notifies Frigate reviews on phones (Companion
+app) according to repeatable rules. It works with any Frigate camera, alone or
+with the Frigate AI object filter blueprint (BP1). It validates no class,
+writes no label in Frigate and never calls an AI provider.
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_smart_notifications.yaml)
+
+## Requirements
+
+- Home Assistant 2026.12 or later, MQTT set up on Frigate's broker, the Frigate
+  integration (cameras registered in HA).
+- The Companion app on every phone to notify.
+- Two YAML packages, once (a blueprint can create no REST command, sensor
+  or script):
+  - [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
+    the Frigate API access shared with the object filter blueprint (BP1),
+    whose `frigate_api_review` BP2 uses;
+  - [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
+    two more reads (`frigate_api_review_id`, `frigate_api_events`), the
+    notifications' state kept across restarts
+    (`sensor.frigate_smart_notifications`) and a timer that wakes the
+    automation up without holding its queue
+    (`script.frigate_smart_notifications_timer`).
+
+  Copy them to `<config>/packages/`, enable packages in `configuration.yaml`,
+  replace `http://frigate.example:5000` with Frigate's internal address (port
+  5000, never exposed to the Internet), then restart:
+
+  ```yaml
+  homeassistant:
+    packages: !include_dir_named packages
+  ```
+
+  The reads send `X-Cache-Bypass: 1`: without it, Frigate 0.18.4's nginx
+  serves JSON answers up to 5 s old (stale mark or description).
+
+Optional: keep the state sensor and its events out of the history.
+
+```yaml
+recorder:
+  exclude:
+    entities: [sensor.frigate_smart_notifications]
+    event_types: [frigate_smart_notifications_store, frigate_smart_notifications_timer]
+```
+
+## Configuration
+
+One automation targets one Frigate instance. It holds as many rules as
+needed; every enabled rule is evaluated.
+
+### General settings (fields 1 to 7)
+
+| No. | Field (YAML key) | Default |
+|---|---|---|
+| 1 | Frigate instance (`frigate_instance`) | required |
+| 2 | Exclude false positives (`exclude_false_positives`) | off |
+| 3 | Quiet notification updates (`silent_updates`) | on |
+| 4 | Longest wait before notifying (`max_wait`, advanced) | 8 s |
+| 5 | When the object filter blueprint does not answer (`no_confirmation`, advanced) | allow unmarked objects |
+| 6 | Shortest time between updates (`min_update_interval`, advanced) | 2 s |
+| 7 | MQTT prefix (`mqtt_prefix`, advanced) | `frigate` |
+
+Settings outside the 37 fields, required by HA's limits: `bp1_automation`
+(optional BP1 automation: while it is not `on`, the exclusion pauses),
+`api_connection` (prefix of the instance's REST commands, `frigate_api`, as in
+BP1), `false_positive_label` (BP1's mark, `false_positive`) and `review_url`
+(page of a review).
+
+### Rules (fields 8 to 37)
+
+| No. | Key | Default |
+|---|---|---|
+| 8 | `name` | required |
+| 9 | `enabled` | on |
+| 10 | `cameras` | empty = every camera of the instance |
+| 11 | `severities` | `[alert]` |
+| 12 | `objects` | empty = all |
+| 13 | `priority_fields` | `[delivery]` |
+| 14 | `presence` | `always`; `any_present`, `none_present`, `all_present`, `any_absent` |
+| 15 | `presence_zone` | `zone.home` |
+| 16 | `people` | empty = every `person` entity |
+| 17 | `days` | all seven |
+| 18-19 | `start_time`, `end_time` | 00:00 and 00:00 (all day) |
+| 20 | `cooldown` | 10 min |
+| 21 | `shared_cooldown` | on |
+| 22 | `cooldown_per_object` | off |
+| 23 | `wait_for_ai` | on |
+| 24-26 | `priority_ignores_hours`, `_presence`, `_cooldown` | on |
+| 27 | `renotify_on_priority` | on |
+| 28 | `devices` | required |
+| 29 | `critical` | `never`; `priority`, `always` |
+| 30-31 | `show_image`, `show_description` | on |
+| 32 | `tap_action` | `review`; `live`, `none` |
+| 33-34 | `video_button`, `live_button` | on |
+| 35-37 | `title`, `message`, `sound` | automatic |
+
+Title and message accept `{camera}`, `{objects}`, `{description}` and
+`{level}`: a value of a repeatable rule is not a Jinja template.
+
+Examples: [`examples/frigate_smart_notifications/`](../examples/frigate_smart_notifications/).
+
+## Behaviour
+
+**Messages read**: `{prefix}/reviews` (reviews), `{prefix}/tracked_object_update`
+(AI descriptions) and, with the exclusion, `{prefix}/blueprints/objects/evaluated`
+(BP1's confirmations). They may come in any order. Each message reads the
+review and its objects from the API (`/api/event_ids`), once for every rule.
+
+**Wait**: the first time a rule concerns a review, one deadline (8 s) is set.
+The rule waits for its objects' description (`wait_for_ai`) and BP1's
+confirmation (with the exclusion); it notifies as soon as both are there, at
+the latest at the deadline. An update never moves the deadline. Without a
+description the alert stays classic, with no invented priority.
+
+**Objects**: with the exclusion, a marked object is skipped; without a
+confirmation at the deadline, field 5 applies. An incomplete API answer is
+never a rejection. In standalone mode marks are ignored.
+
+**Priority**: a field of `priority_fields` equal to the JSON boolean `true` in
+the description of an eligible object. A string `"true"`, a number or a
+missing field gives no priority. A marked object prioritizes nothing.
+
+**Text shown**: the JSON's `description` sentence, or a plain sentence. Never
+raw JSON: invalid or fenced JSON keeps the classic alert text (the objects).
+
+**Filters**: hours, presence, delay between notifications; a priority skips
+them according to fields 24 to 26. The critical sound bypasses no filter.
+
+**Per phone**: the highest level among the allowed rules; the content of the
+first allowed rule at that level, in the form's order; the critical sound if
+an allowed rule asks for it. One notification per instance, review and phone
+(same `tag`).
+
+| Transition | Result |
+|---|---|
+| Nothing sent → rule allowed | First send, even late |
+| Normal → priority | One new ring per review (field 27) |
+| Priority → normal | Never a sound; quiet update if enabled |
+| Content changed | Quiet update (fields 3 and 6); duplicates ignored |
+| Every relevant object marked | Withdrawn (exclusion on, no other rule keeps it) |
+| Mark removed afterwards | Examined again, sent again |
+
+**Touch and buttons**: the exact review (preview served by HA's Frigate
+integration, or `review_url`), the video of the review's time range
+(`/api/frigate/<client_id>/vod/<camera>/start/<start>/end/<end>/index.m3u8`)
+and the live view (`entity_id:camera.x`). Never an object's clip.
+
+## Defaults to confirm
+
+| Question | Default | Other options |
+|---|---|---|
+| Start of the delay between notifications | The rule's first effective send for a review; neither updates nor later detections extend it; a withdrawn review (all marked) does not count | Last detection (the Netvue integration's behaviour) |
+| Two rules at the same level | Content of the first in the form's order; critical sound if an allowed rule asks for it | Merge the contents |
+| Second priority rise | One priority ring per review and phone; then quiet updates | Ring at each rise |
+| Days and midnight | The day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00) | Current calendar day |
+| Unknown presence | A person unavailable is not in the zone | Count them present |
+
+## Limits
+
+- The MQTT prefix, the API and BP1's mark cannot be derived from the
+  instance: an MQTT trigger only takes a limited template and a blueprint
+  reads neither Frigate's configuration nor another blueprint's. HA cannot
+  detect BP1's scope or mark: the exclusion is chosen by hand; only the
+  `on`/`off` state of the chosen BP1 automation is read.
+- HA's repeatable form adds, edits, reorders and deletes a rule, but does
+  not duplicate it (copy in YAML). A new rule gets every default; a rule
+  written in YAML without a key shows it empty while the blueprint applies
+  the default. HA accepts a rule without a phone (`devices: []`): it sends
+  nothing (status `no phone`).
+- A camera whose entity is unavailable is not notified (the selection is
+  never widened).
+- Two automations targeting the same phone and review share the
+  notification (same `tag`) but each rings.
+- No resumption after a HA restart (v1): a wait or a deferred update in
+  progress is dropped. The kept state only prevents ringing twice; the
+  review's next message (update, end) handles it again.
+- Real Android and iOS not tested: replacement, withdrawal, critical sound,
+  opening the authenticated video and `entity_id:` remain to check on devices.

@@ -1,0 +1,22 @@
+# Frigate Smart Notifications, standalone (without the object filter blueprint).
+# Fictitious ids: Home Assistant fills them in when you choose in the form.
+alias: Frigate - Notifications
+use_blueprint:
+  path: mtx26/frigate_smart_notifications.yaml
+  input:
+    frigate_instance: 0123456789abcdef0123456789abcdef
+    rules:
+      - name: Front door
+        cameras: [camera.front_door]
+        objects: [person]
+        priority_fields: [delivery]
+        devices: [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb]
+        critical: priority
+      - name: Driveway at night, nobody home
+        cameras: [camera.driveway]
+        objects: [person, car]
+        presence: none_present
+        start_time: "22:00:00"
+        end_time: "07:00:00"
+        cooldown: 10
+        devices: [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]

@@ -1,0 +1,16 @@
+# Frigate Smart Notifications with the false positive exclusion: the Frigate AI
+# object filter blueprint marks the objects of the same cameras. Fictitious ids.
+alias: Frigate - Notifications (filtered)
+use_blueprint:
+  path: mtx26/frigate_smart_notifications.yaml
+  input:
+    frigate_instance: 0123456789abcdef0123456789abcdef
+    exclude_false_positives: true
+    bp1_automation: automation.frigate_false_positive_filter
+    no_confirmation: allow_unmarked
+    false_positive_label: false_positive
+    rules:
+      - name: Everyone, every camera
+        objects: [person]
+        priority_fields: [delivery]
+        devices: [aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]

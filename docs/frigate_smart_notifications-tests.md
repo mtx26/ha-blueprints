@@ -1,0 +1,180 @@
+# Frigate Smart Notifications : tests
+
+[Guide](frigate_smart_notifications.fr.md) · Script : [`tests/run_bp2.sh`](../tests/run_bp2.sh)
+
+Tests isolés du blueprint (#25, #35 à #40). Rien ne touche une installation
+réelle : réseau Docker interne, aucun port publié, aucun vrai téléphone ni
+fournisseur IA, trois conteneurs au plus, supprimés à la fin avec le réseau.
+
+## Lancer
+
+```sh
+tests/run_bp2.sh unit   # table de décision, sans réseau (~20 s)
+tests/run_bp2.sh e2e    # scénarios dans un vrai Home Assistant (~10 min)
+tests/run_bp2.sh all [dossier de sortie]
+tests/bp2/ui_form.sh <playwright-core> <sortie>   # captures du formulaire
+```
+
+Images : `ghcr.io/home-assistant/home-assistant:2026.12.2`,
+`eclipse-mosquitto:latest` (variables `HA_IMAGE`, `MQTT_IMAGE`). Sorties :
+`decisions.md`, `rows.json`, `journal.txt` (messages MQTT, appels API et
+envois, horodatés), `calls.json`, `pushes.json`, `payloads.json`,
+`home-assistant.log`. Le script échoue si une vérification échoue.
+
+Doubles de test :
+
+- **Frigate** : intégration factice (`tests/bp2/config/custom_components/frigate`,
+  entités caméra avec `client_id` et `camera_name`, deux instances) et API
+  simulée (`tests/bp2/runner.py`) qui suit le code de Frigate 0.18.4 :
+  `review/event/{id}` (404 si absente), `review/{id}`, `event_ids`, et le
+  cache nginx de 5 s contourné par `X-Cache-Bypass: 1`.
+- **Téléphones** : vraies entrées `mobile_app` (Pixel Android, iPhone iOS,
+  Tablet, Broken qui répond 500), dont l'URL d'envoi pointe vers le simulateur.
+- **BP1** : messages `{prefix}/blueprints/objects/evaluated` du contrat #34
+  et sous-étiquettes posées dans l'API simulée ; une automatisation témoin
+  tient lieu de BP1 pour l'état `on`/`off`.
+- **Contrat #26** : `tests/fixtures/contract-26.json` (v3), rejoué en variante
+  compacte et espacée.
+
+## Matrice des capacités (#35)
+
+| Capacité | Version | Fonction | Preuve | Repli |
+|---|---|---|---|---|
+| Sections d'entrées repliables | HA 2026.12.2 | Réglages avancés repliés | `ui_form.sh` : section repliée (bureau, mobile) | — |
+| Sélecteur `object` répétable (`fields`, `multiple`, `label_field`) | HA 2026.12.2, frontend 20261125.5 | Règles ajoutées, modifiées, réordonnées, supprimées | `ui_form.sh` : règles listées, dialogue, nouvelle règle avec défauts ; S19 | Pas de duplication : copie en YAML |
+| Défauts des champs d'objet | HA 2026.12.2 | Appliqués par le formulaire seulement | `ui_form.sh` (règle YAML sans clé : champ vide ; nouvelle règle : défauts écrits) | Le blueprint applique lui-même chaque défaut |
+| Lecture des revues et événements | Intégration Frigate 5.16.0 | Aucune action de lecture | — | `rest_command` (paquets `frigate_api.yaml`, `frigate_smart_notifications.yaml`) |
+| API Frigate | 0.18.4 (code source) | `review/event`, `review`, `event_ids`, cache nginx 5 s | Simulateur, S10, S14, S21 | Non testé contre un vrai Frigate par BP2 |
+| Proxy de notifications de l'intégration | Intégration Frigate 5.16.0 | Image, aperçu, vidéo | Charge utile, S15 | Non ouvert sur un vrai téléphone |
+| `mobile_app` (tag, groupe, `clear_notification`, critique Android/iOS) | HA 2026.12.2 | Une notification par revue et téléphone | Charge utile, S03, S11, S15 | Non testé sur un vrai téléphone |
+| `trigger_variables` dans un topic MQTT | HA 2026.12.2 | Préfixe par instance | S13 | — |
+| Capteur `template` à déclencheur, attributs restaurés | HA 2026.12.2 | État conservé au redémarrage | S17, S18 | — |
+| Script `parallel` + événement | HA 2026.12.2 | Minuterie sans bloquer la file | S02, S04, S08 | Aucune reprise après redémarrage (v1) |
+| État `on`/`off` d'une automatisation | HA 2026.12.2 | Exclusion suspendue sans BP1 actif | S20 | — |
+
+## Table de décision (horloge contrôlée)
+
+Rendue par le moteur de modèles de Home Assistant 2026.12.2 (`tests/bp2/test_decide.py`). Types : `send` = sonnerie, `update` = mise à jour silencieuse, `withdraw` = retrait.
+
+| Cas | Heure | Situation | Envois (téléphone, type, niveau) | Statut des règles | Attendu |
+|---|---|---|---|---|---|
+| W1 | 0 s | revue sans description, attente IA | nothing | waiting | attente, minuterie à 8 s |
+| W2 | 5 s | mise à jour sans description | nothing | waiting | échéance inchangée (8 s) |
+| W3 | 8 s | échéance, aucune description (provider_down) | pixel send (normal) | allowed | alerte classique |
+| W4 | 3 s | description reçue | pixel send (normal) | allowed | envoi immédiat avec le texte |
+| W5 | 0 s | attente IA désactivée | pixel send (normal) | allowed | envoi immédiat |
+| B1 | 3 s | filtre actif, description sans confirmation | nothing | waiting | attente |
+| B2 | 5 s | confirmation BP1, objet sans marque | pixel send (normal) | allowed | envoi |
+| B3 | 8 s | BP1 absent, champ 5 = autoriser | pixel send (normal) | allowed | envoi |
+| B4 | 8 s | BP1 absent, champ 5 = suspendre | nothing | held | suspendu |
+| B5 | 5 s | objet marqué et confirmé | nothing | rejected | rien |
+| B6 | 8 s | filtre actif, réponse API absente (objet absent) | pixel send (normal) | allowed | jamais un rejet ; champ 5 |
+| D1 | 0 min | caméra A, règle avec délai 10 min | pixel send (normal) | allowed | envoi |
+| D2 | 9 min | caméra B, même règle | nothing | delay | limité |
+| D3 | 11 min | caméra B | pixel send (normal) | allowed | envoi |
+| D4 | 9 min | mise à jour de la revue courante | pixel update (normal) | allowed | actualisation |
+| D5 | 9 min | délai par caméra, caméra B | pixel send (normal) | allowed | envoi |
+| D6 | 2 min | délai par type : voiture après personne | pixel send (normal) | allowed | envoi |
+| D7 | 2 min | délai par type : autre personne | nothing | delay | limité |
+| D8 | 2 min | livraison (priorité) pendant le délai | pixel send (priority) | allowed | envoi prioritaire |
+| D9 | 2 min | priorité sans dérogation au délai | nothing | delay | limité |
+| D10 | 1 min | après une revue retirée (tous marqués) | pixel send (normal) | allowed | envoi |
+| H1 | 2026-12-11 23:00 | 22:00-07:00, vendredi seul : vendredi 23 h | pixel send (normal) | allowed | envoi |
+| H2 | 2026-12-12 03:00 | 22:00-07:00, vendredi seul : samedi 3 h, plage commencée vendredi | pixel send (normal) | allowed | envoi |
+| H3 | 2026-12-12 07:00 | 22:00-07:00, vendredi seul : samedi 7 h, fin exclue | nothing | hours | bloqué (horaires) |
+| H4 | 2026-12-12 23:00 | 22:00-07:00, vendredi seul : samedi 23 h | nothing | hours | bloqué (horaires) |
+| H5 | 2026-12-11 03:00 | 22:00-07:00, vendredi seul : vendredi 3 h, plage commencée jeudi | nothing | hours | bloqué (horaires) |
+| H6 | 2026-10-24 23:30 | 22:00-07:00, vendredi seul : samedi avant le changement d'heure (vendredi seul) | nothing | hours | bloqué (horaires) |
+| H7 | 2026-10-25 02:30 CET | changement d'heure, samedi coché | pixel send (normal) | allowed | envoi |
+| H8 | 2026-03-29 03:30 CEST | passage à l'heure d'été, samedi coché | pixel send (normal) | allowed | envoi |
+| H9 | samedi 05:00 | début = fin, samedi coché | pixel send (normal) | allowed | journée complète |
+| H10 | samedi 12:00 | livraison hors horaires | pixel send (priority) | allowed | envoi prioritaire |
+| P1 | - | « personne présente » requis, Alice à la maison | nothing | presence | bloqué (présence) |
+| P2 | - | livraison, Alice à la maison | pixel send (priority) | allowed | envoi prioritaire |
+| P3 | - | Alice indisponible | pixel send (normal) | allowed | envoi (inconnue = absente) |
+| P4 | - | « au moins une présente » dans zone.work, Bob au travail | pixel send (normal) | allowed | envoi |
+| R1 | vendredi | règle bloquée (lundi) + règle autorisée | pixel send (normal) | hours, allowed | envoi par la règle autorisée |
+| R6 | vendredi | règle sans téléphone (`devices: []`) + règle autorisée | pixel send (normal) | no phone, allowed | statut no phone, envoi par l'autre |
+| H11 | 23:00 | heures écrites sans guillemets (22:00:00 lu en secondes) | pixel send (normal) | allowed | plage respectée, envoi |
+| H12 | 12:00 | mêmes heures, hors plage | nothing | hours | hors heures |
+| R2 | - | deux règles de même niveau | pixel send (normal) | allowed, allowed | contenu de la première, son critique de la seconde |
+| R3 | vendredi | Pixel autorisé, Tablet bloqué (lundi) | pixel send (normal) | allowed, hours | Pixel seul |
+| R4 | - | revue mixte, personne marquée, voiture prioritaire hors règle | nothing | rejected | rien |
+| R5 | - | objet marqué avec livraison + autre personne | pixel send (normal) | allowed | niveau normal |
+| T1 | 0 s | normal | pixel send (normal) | allowed | send |
+| T2 | 10 s | priority | pixel ring (priority) | allowed | ring |
+| T3 | 20 s | duplicate | nothing | allowed | rien |
+| T4 | 30 s | normal | pixel update (normal) | allowed | update |
+| T5 | 40 s | priority again | pixel update (priority) | allowed | update |
+| T7 | 10 s | hausse, renotification désactivée | pixel update (priority) | allowed | actualisation silencieuse |
+| T10 | 1 s | changement à moins de 2 s | nothing | allowed | reporté à 2 s |
+| X1 | 60 s | correction tardive, une personne sur deux marquée | pixel update (normal) | allowed | conservée |
+| X2 | 90 s | les deux personnes marquées | pixel withdraw | rejected | retrait |
+| X3 | 90 s | réponse API incomplète | pixel update (normal) | allowed | conservée |
+| X4 | vendredi | personnes toutes marquées, voiture d'une autre règle hors horaires | nothing | rejected, hours | conservée |
+| X5 | 90 s | mode autonome, tout marqué | pixel update (normal) | allowed | conservée |
+| C1 | - | #26 bp2_cases 1 (filtre) | pixel send (normal) | allowed | eligible, normal level |
+| C2 | - | #26 bp2_cases 2 (filtre) | nothing | rejected | object skipped (marked) |
+| C3 | - | #26 bp2_cases 3 (autonome) | pixel send (normal) | allowed | eligible (standalone mode ignores marks) |
+| C4 | - | #26 bp2_cases 4 (filtre) | pixel send (normal) | allowed | eligible, normal level; the string is not converted |
+| C5 | - | #26 bp2_cases 5 (filtre) | nothing | rejected | skipped, no priority from this object |
+| C6 | - | #26 bp2_cases 6 (filtre) | pixel send (priority) | allowed | eligible, priority level |
+| C7 | - | #26 bp2_cases 7 (filtre) | pixel send (normal) | allowed | eligible, normal level (string) |
+| C8 | - | #26 bp2_cases 8 (filtre) | pixel send (normal) | allowed | eligible, normal level |
+| C9 | - | #26 bp2_cases 9 (filtre) | pixel send (normal) | allowed | eligible, text shown, normal level |
+
+## Scénarios de bout en bout
+
+Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones Companion simulés (`tests/bp2/runner.py`). Types : `ring` = sonnerie, `critical` = sonnerie critique, `update` = mise à jour silencieuse, `withdraw` = retrait.
+
+| Scénario | Critères | Envois horodatés depuis le début du scénario (téléphone, type) | Statut des règles | Résultat |
+|---|---|---|---|---|
+| S00 Import : automatisations et exemples chargés | #35 #36 import, validation des entrées | {"bp1_stub": "on", "std": "on", "excl": "on", "example_standalone": "off", "example_with_object_filter": "off"} |  | testé |
+| S01 Description à 3 s, sans filtre | #37 #25 délai unique | 3.0 s Pixel ring; 3.0 s iPhone ring; 3.0 s Broken ring | allowed, no match | testé |
+| S02 Fournisseur IA absent (provider_down) | #26 provider_down, mode sans IA, 8 s | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
+| S03 Doublons MQTT et priorités | #39 normale → prioritaire → doublon → normale → prioritaire | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 3.0 s Pixel critical; 3.0 s iPhone critical; 3.0 s Broken critical; 7.0 s Pixel update; 7.0 s iPhone update; 7.0 s Broken update; 10.0 s Pixel update; 10.0 s iPhone update; 10.0 s Broken update | allowed, no match | testé |
+| S04 Actualisations à moins de 2 s | #25 champ 6 | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 3.0 s Pixel update; 3.0 s iPhone update; 3.0 s Broken update; 5.1 s Pixel update; 5.1 s iPhone update; 5.1 s Broken update | allowed, no match | testé |
+| S05 Détection promue en alerte | #25 passage de détection à alerte | 2.0 s Pixel ring; 2.0 s iPhone ring; 2.0 s Broken ring | allowed, no match | testé |
+| S06 Délai commun : 0 puis 9 min, puis 11 min | #38 deux caméras, horloge contrôlée | 6.1 s Tablet ring | no match, allowed | testé |
+| S07 Filtre actif : description 3 s, confirmation BP1 5 s | #25 horloge, #34 contrat | 5.0 s Pixel ring | allowed | testé |
+| S08 Filtre actif, BP1 absent | #25 champ 5 par défaut, 8 s | 8.1 s Pixel ring | allowed | testé |
+| S09 Filtre actif, objet marqué et confirmé | #26 bp2_cases rejected | nothing sent | rejected | testé |
+| S10 Ordre inversé : confirmation et description avant la revue | #37 review_id nul, 404 | 2.0 s Pixel ring | allowed | testé |
+| S11 Correction tardive après la fin : retrait par appareil | #26 after_review_end, #39 retrait | 0.1 s Pixel ring; 3.0 s Pixel update; 5.0 s Pixel withdraw; 7.0 s Pixel ring | allowed | testé |
+| S12 Mode autonome : marque ignorée, jamais de retrait | #26 bp2_cases exclude_marked false | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 2.0 s Pixel update; 2.0 s iPhone update; 2.0 s Broken update | allowed, no match | testé |
+| S13 Même caméra sur deux instances | #37 deux instances, caméras homonymes | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring | allowed, no match | testé |
+| S14 Panne de l'API Frigate | #40 panne API, reprises bornées | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
+| S15 Charges utiles Companion | #39 tag, revue exacte, boutons | 0.0 s Pixel critical; 0.0 s iPhone critical; 0.0 s Broken critical | allowed, no match | testé |
+| S16 Jeu #26 : variantes compact et spaced | #26 bp2_cases, structure_cases | 18 bp2_cases + 8 structure_cases |  | testé |
+| S20 Automatisation BP1 désactivée : exclusion suspendue | #35 #41 détection de BP1 (état on/off) | 0.1 s Pixel ring | allowed | testé |
+| S21 Cache nginx de Frigate (5 s) | lectures avec X-Cache-Bypass | 1 reads |  | testé |
+| S17 Avant redémarrage : envoi, puis attente en cours | #35 #39 conservation | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring | allowed, no match | testé |
+| S18 Après redémarrage | #35 #39 état conservé, aucune reprise (v1) | 3.0 s Pixel ring; 3.0 s iPhone ring; 3.0 s Broken ring | allowed, no match | testé |
+| S19 Modifier une seule règle puis recharger | #35 #36 édition, recharge | 1.1 s Pixel ring; 1.1 s iPhone ring; 1.1 s Broken ring | allowed, no match | testé |
+
+## Appels à l'API simulée
+
+`calls.json` et `journal.txt` listent chaque lecture. Dernier passage :
+135 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
+vérification du cache simulé (S21), 7 réponses en erreur attendues (404 d'une
+revue pas encore créée en S10, API coupée en S14 : 5 essais au plus, puis
+l'alerte classique à 8 s).
+
+## Résultat
+
+Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-14) : 86
+vérifications de la table de décision et 76 vérifications de bout en bout
+réussies, aucune erreur dans le journal de Home Assistant, conteneurs et
+réseau supprimés. « Testé » signifie testé dans cet environnement isolé.
+
+## Limites
+
+- Ni Android ni iOS réels : remplacement par `tag`, retrait, son critique,
+  `entity_id:` et ouverture de la vidéo (authentifiée) restent à vérifier sur
+  les appareils.
+- Frigate et l'IA sont simulés d'après le code de Frigate 0.18.4 et le
+  contrat #26 ; aucun Frigate réel dans ces tests.
+- BP1 est simulé par ses messages (#34) et ses marques ; l'essai avec le
+  vrai BP1 reste à faire.
+- L'horloge contrôlée ne couvre que la table de décision ; les délais de
+  bout en bout (10 min) sont rejoués en décalant l'état conservé.
