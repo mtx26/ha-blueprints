@@ -260,6 +260,7 @@ def automations(info, edit=False):
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
                            "input": {"frigate_instance": fr["frigate_b"], "exclude_false_positives": True,
                                      "bp1_automation": "automation.bp1_stub",
+                                     "review_url": "/local/gallery.html?review={review_id}&camera={camera}",
                                      "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
                                      "rules": [rule("People", [ph["Pixel"]], objects=["person"], cooldown=0,
                                                     critical="priority")]}}},
@@ -554,13 +555,13 @@ async def s15(s):
     s.check(p is not None, "sent")
     if p:
         d = p["data"]
-        s.check(d["tag"].endswith("-r15") and d["group"] == "frigate-cam_a", "tag per instance and review")
+        s.check(d["tag"] == f"frigate-{STATE['info']['frigate']['frigate_a'][-8:]}-r15" and len(d["tag"]) <= 64
+                and d["group"] == "frigate-cam_a", "short tag per instance and review")
         s.check("/notifications/r15/review_preview.gif" in d["url"] and d["url"] == d["clickAction"],
                 "touch opens the exact review, not an object clip")
         s.check(d["image"].endswith("/notifications/e15b/snapshot.jpg"), "image of the priority object")
-        # NotificationsProxyView (integration 5.16.0) serves .../clip.mp4 without login; /vod/ needs one.
-        s.check(d["actions"][0]["uri"] == "/api/frigate/frigate_a/notifications/e15b/cam_a/clip.mp4"
-                and d["actions"][1]["uri"] == "entity_id:camera.frigate_a_cam_a", "clip of the shown object, live")
+        s.check([b["title"] for b in d["actions"]] == ["Live"] and d["actions"][0]["uri"] == "entity_id:camera.frigate_a_cam_a",
+                "no review page set: no Video button (never an object clip, no /vod/), live")
         s.check(d["push"]["interruption-level"] == "critical", "critical for a priority (rule setting)")
     with open(f"{OUT}/payloads.json", "w") as f:
         json.dump([q for q in PUSHES if q["data"].get("tag", "").endswith(("-r15", "-r03", "-r11"))], f,
@@ -691,6 +692,34 @@ async def s23(s):
     await asyncio.sleep(3)
     s.check(pushes("r23old", s.t0) == [], "a review over for 10 min and never seen: not notified late")
     s.record("r23")
+
+
+@scenario("S25", "Script d'envoi absent", "revue : M-1")
+async def s25(s):
+    await cmd(remove="script.frigate_smart_notifications_send")
+    review("a", "r25", "cam_a", [("e25", "person")])
+    describe("a", "e25", {"description": "Passage"})
+    await asyncio.sleep(3)
+    s.check(pushes("r25", s.t0) == [], "nothing sent, the run stops with an error")
+    # A reload keeps an unchanged script and does not write its state back: write it here.
+    await cmd(state={"entity": "script.frigate_smart_notifications_send", "state": "off"})
+    s.record("r25")
+
+
+@scenario("S26", "Confirmation BP1 pendant une détection, puis promotion", "revue : M-2, #37")
+async def s26(s):
+    review("b", "r26", "cam_a", [("e26", "person")], severity="detection")
+    describe("b", "e26", {"description": "Passage"})
+    confirm("b", "e26", "r26")
+    await s.at(2)
+    review("b", "r26", "cam_a", [("e26", "person")], kind="update", severity="alert")
+    await s.at(5)
+    got = pushes("r26", s.t0)
+    s.check(len(got) == 1 and s.t(got[0]["t"]) < 4, "confirmation kept: sent at the promotion, not at 8 s")
+    acts = got[0]["data"].get("actions", []) if got else []
+    s.check(any(b["title"] == "Video" and b["uri"] == "/local/gallery.html?review=r26&camera=cam_a" for b in acts),
+            "review page set: Video button opens that exact review")
+    s.record("r26", "excl")
 
 
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")

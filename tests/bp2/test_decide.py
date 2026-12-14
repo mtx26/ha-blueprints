@@ -69,10 +69,10 @@ class Env:
         self.hass, self.template = hass, template
 
     def decide(self, rules, rv, events, now, *, others=(), evaluated=None, exclusion=False,
-               policy="allow_unmarked", api_ok=True, silent=True, rid="r1"):
+               policy="allow_unmarked", api_ok=True, silent=True, rid="r1", review_url="", instance="01entryfrigate"):
         variables = {
-            "instance": "01entryfrigate", "rules_in": rules, "exclusion": exclusion, "silent": silent,
-            "max_wait": 8, "policy": policy, "min_interval": 2, "fp_label": "false_positive", "review_url": "",
+            "instance": instance, "rules_in": rules, "exclusion": exclusion, "silent": silent,
+            "max_wait": 8, "policy": policy, "min_interval": 2, "fp_label": "false_positive", "review_url": review_url,
             "cams": CAMS, "client_id": "frigate", "phones": PHONES, "rv": rv, "rid": rid, "events": events,
             "evaluated": evaluated or {}, "others": list(others), "now_ts": now, "api_ok": api_ok,
             "candidate": True,
@@ -296,6 +296,23 @@ async def main():
     check("R7", a.get("level") == "priority" and a["data"]["title"] == "Urgent",
           "two rules, two levels, one phone: the higher level and its rule win", d)
     row("R7", "0 s", "règle normale en premier + règle prioritaire, même téléphone", d, "niveau prioritaire, contenu de la règle prioritaire")
+    # Buttons and tag
+    nowait1 = rule("NoWait", objects=["person"], cooldown=0, wait_for_ai=False)
+    d = env.decide([nowait1], review(), {"e1": event()}, t0)
+    data = d["actions"][0]["data"]["data"]
+    check("V1", [b["title"] for b in data["actions"]] == ["Live"] and data["url"].endswith("/notifications/r1/review_preview.gif"),
+          "no review page: no Video button, touch opens the review's preview", d)
+    d = env.decide([nowait1], review(), {"e1": event()}, t0, review_url="https://gallery.example/r/{review_id}?c={camera}")
+    data = d["actions"][0]["data"]["data"]
+    check("V2", data["actions"][0] == {"action": "URI", "title": "Video", "uri": "https://gallery.example/r/r1?c=cam_a"}
+          and data["url"].endswith("/notifications/r1/review_preview.gif"), "review page: Video opens the exact review", d)
+    d = env.decide([nowait1], review(), {"e1": event()}, t0)
+    check("G1", d["actions"][0]["data"]["data"]["tag"] == "frigate-" + "01entryfrigate"[-8:] + "-r1", "short tag: last 8 of the instance", d)
+    long_rid = "1765700000.123456-" + "x" * 46
+    d = env.decide([nowait1], review(), {"e1": event()}, t0, rid=long_rid, instance="0123456789abcdef0123456789abcdef")
+    tags = {a["data"]["data"]["tag"] for a in d["actions"]}
+    check("G2", len(long_rid) == 64 and tags and all(len(t) <= 64 for t in tags),
+          f"worst case (32 hex instance, 64 char review id): tag {max(map(len, tags or ['']))} bytes", d)
     # YAML 1.1 reads an unquoted 22:00:00 as 79200 seconds.
     night = rule("Night", objects=["person"], cooldown=0, wait_for_ai=False, start_time=79200, end_time=25200)
     d = env.decide([night], review(), {"e1": event()}, at("2026-12-11 23:00"))

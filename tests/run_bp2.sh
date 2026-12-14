@@ -65,6 +65,6 @@ docker logs -f "$P-mock" &
 code=$(docker wait "$P-mock")
 wait || true
 echo "### Home Assistant errors"
-docker logs "$P-ha" 2>&1 | grep -E "ERROR|Error rendering|Invalid|Traceback" | grep -v -E "Error sending notification to Broken|notify.mobile_app_nopush" || echo "none"
+docker logs "$P-ha" 2>&1 | grep -E "ERROR|Error rendering|Invalid|Traceback" | grep -v -E "Error sending notification to Broken|notify.mobile_app_nopush|_timer is missing: add the" || echo "none"
 echo "Results in $OUT (rows.json, calls.json, pushes.json, payloads.json, home-assistant.log)"
 exit "$code"

@@ -57,6 +57,8 @@ async def async_setup(hass, config):
         if "state" in cmd:
             s = cmd["state"]
             hass.states.async_set(s["entity"], s["state"], s.get("attributes"))
+        if "remove" in cmd:
+            hass.states.async_remove(cmd["remove"])
         if "event" in cmd:
             hass.bus.async_fire(cmd["event"], cmd.get("data") or {})
         if "call" in cmd:
