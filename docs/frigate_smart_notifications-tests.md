@@ -50,11 +50,13 @@ Doubles de test :
 | Défauts des champs d'objet | HA 2026.12.2 | Appliqués par le formulaire seulement | `ui_form.sh` (règle YAML sans clé : champ vide ; nouvelle règle : défauts écrits) | Le blueprint applique lui-même chaque défaut |
 | Lecture des revues et événements | Intégration Frigate 5.16.0 | Aucune action de lecture | — | `rest_command` (paquets `frigate_api.yaml`, `frigate_smart_notifications.yaml`) |
 | API Frigate | 0.18.4 (code source) | `review/event`, `review`, `event_ids`, cache nginx 5 s | Simulateur, S10, S14, S21 | Non testé contre un vrai Frigate par BP2 |
-| Relais de notifications de l'intégration (`NotificationsProxyView`) | Intégration Frigate 5.16.0 (code source) | Image, aperçu de revue, clip d'objet sans connexion ; `/vod/` exige une connexion | Charge utile, S15 | Clip de l'objet affiché, pas de la revue ; non ouvert sur un vrai téléphone |
+| Relais de notifications de l'intégration (`NotificationsProxyView`) | Intégration Frigate 5.16.0 (code source) | Image et aperçu de revue sans connexion ; `/vod/` exige une connexion | Charge utile, S15, S26, V1, V2 | Bouton Vidéo seulement avec `review_url` (page autorisée, galerie #33) ; jamais le clip d'un objet ; non ouvert sur un vrai téléphone |
 | `mobile_app` (tag, groupe, `clear_notification`, critique Android/iOS) | HA 2026.12.2 | Une notification par revue et téléphone | Charge utile, S03, S11, S15 | Non testé sur un vrai téléphone |
 | `ServiceNotFound` non rattrapé par `continue_on_error` | HA 2026.12.2 | Téléphone sans action de notification | S22 (téléphone NoPush) | Envoi dans `script.frigate_smart_notifications_send`, après l'état |
 | Identifiant numérique écrit par l'éditeur | HA 2026.12.2 | Clé d'état | S22 (`id: "1765700000000"`) | Clé préfixée `id_` |
 | Historique (`recorder`) | HA 2026.12.2 | 16 Ko par attribut, 32 Ko par événement | — | Exclusion dans le paquet |
+| Script d'envoi en file (`mode: queued`) | HA 2026.12.2 | Ordre des envois | S03, S11 (ordre des envois) ; S25 (script absent : arrêt avec erreur) | — |
+| Longueur du `tag` (`apns-collapse-id`, 64 octets) | iOS | Une notification par revue | G1, G2 (pire cas) | Empreinte md5 au-delà de 64 octets |
 | `trigger_variables` dans un topic MQTT | HA 2026.12.2 | Préfixe par instance | S13 | — |
 | Capteur `template` à déclencheur, attributs restaurés | HA 2026.12.2 | État conservé au redémarrage | S17, S18 | — |
 | Script `parallel` + événement | HA 2026.12.2 | Minuterie sans bloquer la file | S02, S04, S08 | Aucune reprise après redémarrage (v1) |
@@ -153,15 +155,17 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 | S10 Ordre inversé : confirmation et description avant la revue | #37 review_id nul, 404 | 2.0 s Pixel ring | allowed | testé |
 | S11 Correction tardive après la fin : retrait par appareil | #26 after_review_end, #39 retrait | 0.1 s Pixel ring; 3.0 s Pixel update; 5.0 s Pixel withdraw; 7.0 s Pixel ring | allowed | testé |
 | S12 Mode autonome : marque ignorée, jamais de retrait | #26 bp2_cases exclude_marked false | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring; 2.0 s Pixel update; 2.0 s iPhone update; 2.0 s Broken update | allowed, no match | testé |
-| S13 Même caméra sur deux instances | #37 deux instances, caméras homonymes | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring | allowed, no match | testé |
+| S13 Même caméra sur deux instances | #37 deux instances, caméras homonymes | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S14 Panne de l'API Frigate | #40 panne API, reprises bornées | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match | testé |
-| S15 Charges utiles Companion | #39 tag, revue exacte, boutons | 0.0 s Pixel critical; 0.0 s iPhone critical; 0.0 s Broken critical | allowed, no match | testé |
+| S15 Charges utiles Companion | #39 tag, revue exacte, boutons | 0.0 s Pixel critical; 0.0 s iPhone critical; 0.3 s Broken critical | allowed, no match | testé |
 | S16 Jeu #26 : variantes compact et spaced | #26 bp2_cases, structure_cases | 18 bp2_cases + 8 structure_cases |  | testé |
 | S20 Automatisation BP1 désactivée : exclusion suspendue | #35 #41 détection de BP1 (état on/off) | 0.1 s Pixel ring | allowed | testé |
 | S21 Cache nginx de Frigate (5 s) | lectures avec X-Cache-Bypass | 1 reads |  | testé |
 | S22 Id numérique, téléphone sans notify | revue : bloquant 1, important 4 | 0.0 s Pixel ring | allowed | testé |
-| S24 Caméra nommée « 5 » | revue : mineur, noms de caméra numériques | 0.2 s Pixel ring | allowed | testé |
-| S23 Plus de 30 revues, revue ancienne inconnue | revue : important 3 | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.0 s Broken ring | allowed, no match | testé |
+| S24 Caméra nommée « 5 » | revue : mineur, noms de caméra numériques | 0.0 s Pixel ring | allowed | testé |
+| S23 Plus de 30 revues, revue ancienne inconnue | revue : important 3 | 0.0 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
+| S25 Script d'envoi absent | revue : M-1 | nothing sent |  | testé |
+| S26 Confirmation BP1 pendant une détection, puis promotion | revue : M-2, #37 | 2.0 s Pixel ring | allowed | testé |
 | S17 Avant redémarrage : envoi, puis attente en cours | #35 #39 conservation | 0.1 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
 | S18 Après redémarrage | #35 #39 état conservé, aucune reprise (v1) | 3.1 s Pixel ring; 3.1 s iPhone ring; 3.1 s Broken ring | allowed, no match | testé |
 | S19 Modifier une seule règle puis recharger | #35 #36 édition, recharge | 1.2 s Pixel ring; 1.2 s iPhone ring; 1.2 s Broken ring | allowed, no match | testé |
@@ -169,23 +173,23 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 ## Appels à l'API simulée
 
 `calls.json` et `journal.txt` listent chaque lecture. Dernier passage :
-198 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
+179 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
 vérification du cache simulé (S21), 7 réponses en erreur attendues (404 d'une
 revue pas encore créée en S10, API coupée en S14 : 5 essais au plus, puis
 l'alerte classique à 8 s).
 
 ## Résultat
 
-Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-14) : 89
-vérifications de la table de décision et 84 vérifications de bout en bout
+Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-14) : 93
+vérifications de la table de décision et 87 vérifications de bout en bout
 réussies, aucune erreur dans le journal de Home Assistant hormis les échecs
 attendus des téléphones Broken (500) et NoPush (aucune action de
-notification), conteneurs et réseau supprimés. « Testé » signifie testé dans
+notification) et de l'arrêt voulu de S25 (script d'envoi absent), conteneurs et réseau supprimés. « Testé » signifie testé dans
 cet environnement isolé.
 
 Rejeu rouge de la version précédente (`BLUEPRINT=<ancienne version>
-ONLY=... tests/run_bp2.sh e2e`, et table de décision) : B7, S22, S23 et S24
-échouent, puis passent avec la version actuelle.
+ONLY=... tests/run_bp2.sh e2e`, et table de décision) : B7, G1, G2, V1, V2,
+S15, S22 à S26 échouent, puis passent avec la version actuelle.
 
 ## Limites
 

@@ -64,7 +64,7 @@ Settings outside the 37 fields, required by HA's limits: `bp1_automation`
 (optional BP1 automation: while it is not `on`, the exclusion pauses),
 `api_connection` (prefix of the instance's REST commands, `frigate_api`, as in
 BP1), `false_positive_label` (BP1's mark, `false_positive`) and `review_url`
-(page of a review).
+(a page you allow that plays a review, for the Video button).
 
 ### Rules (fields 8 to 37)
 
@@ -147,21 +147,22 @@ making the others ring again.
 | Every relevant object marked | Withdrawn (exclusion on, no other rule keeps it) |
 | Mark removed afterwards | Examined again, sent again |
 
-**Touch and buttons**: the exact review (preview served by HA's Frigate
-integration, or `review_url`), the Video button and the live view
-(`entity_id:camera.x`). The Video button opens the clip of the object shown
-(`/api/frigate/<client_id>/notifications/<object>/<camera>/clip.mp4`): the
-only video the notification proxy of integration 5.16.0 serves without a
-login, while its expiration option allows it. The video of the review's whole
-time range (`/api/frigate/<client_id>/vod/...`) needs a HA login: a phone
-opening it outside the app cannot reach it.
+**Touch and buttons**: touching opens the exact review's preview, served by
+HA's Frigate integration. The Video button exists only when `review_url` is
+set: it opens that page, which plays the exact review (the coming gallery,
+#33). Otherwise there is no Video button: HA serves a review's video
+(`/api/frigate/<client_id>/vod/...`) only to a logged-in user, and an object's
+clip is never offered instead. The Live button opens the camera
+(`entity_id:camera.x`). The `tag` is short and stable
+(`frigate-<last 8 characters of the instance>-<review>`, 64 bytes at most,
+iOS's limit).
 
 ## Defaults
 
 | Question | Default | Other options |
 |---|---|---|
 | Start of the delay between notifications | The rule's first effective send for a review; neither updates nor later detections extend it; a withdrawn review (all marked) does not count | Last detection (the Netvue integration's behaviour) |
-| Two rules at the same level | Content of the rule inserted first, in the form's order; critical sound if an allowed rule asks for it | Merge the contents |
+| Two rules at the same level | Content of the first rule of the form's list; critical sound if an allowed rule asks for it | Merge the contents |
 | Second priority rise | One priority ring per review and phone; then quiet updates. Field 27 off: no second ring | Ring at each rise |
 | Days and midnight | The day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00) | Current calendar day |
 | Unknown presence | A person unavailable is not in the zone: with "all present", they block the send | Count them present |
@@ -188,7 +189,7 @@ opening it outside the app cannot reach it.
   progress is dropped. The kept state only prevents ringing twice; the
   review's next message (update, end) handles it again.
 - Real Android and iOS not tested: replacement, withdrawal, critical sound,
-  opening the clip and `entity_id:` remain to check on devices.
+  opening the preview, the `review_url` page and `entity_id:` remain to check on devices.
 - Android, to check: after the notification is swiped away, a quiet update
   (`alert_once`) creates a new notification that may ring. Untested
   hypothesis; turning field 3 off avoids it.

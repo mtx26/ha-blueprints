@@ -67,7 +67,8 @@ Réglages hors des 37 champs, imposés par les limites de HA :
 `bp1_automation` (automatisation BP1 facultative : tant qu'elle n'est pas
 `on`, l'exclusion est suspendue), `api_connection` (préfixe des commandes
 REST de l'instance, `frigate_api`, comme dans BP1), `false_positive_label`
-(marque de BP1, `false_positive`) et `review_url` (page d'une revue).
+(marque de BP1, `false_positive`) et `review_url` (page autorisée qui lit
+une revue, pour le bouton Vidéo).
 
 ### Règles (champs 8 à 37)
 
@@ -154,22 +155,22 @@ push, désactivé) échoue seul, dans le journal, sans faire resonner les autres
 | Tous les objets pertinents marqués | Retrait (exclusion active, aucune autre règle ne la garde) |
 | Marque retirée ensuite | Nouvel examen, nouvel envoi |
 
-**Clic et boutons** : la revue exacte (aperçu servi par l'intégration Frigate
-de HA, ou `review_url`), le bouton Vidéo et le direct (`entity_id:camera.x`).
-Le bouton Vidéo ouvre le clip de l'objet affiché
-(`/api/frigate/<client_id>/notifications/<objet>/<caméra>/clip.mp4`) : c'est
-la seule vidéo que le relais de notifications de l'intégration 5.16.0 sert
-sans connexion, tant que son option d'expiration le permet. La vidéo de toute
-la plage de la revue (`/api/frigate/<client_id>/vod/...`) exige d'être
-connecté à HA : un téléphone qui l'ouvre hors de l'application n'y a pas
-accès.
+**Clic et boutons** : le clic ouvre l'aperçu de la revue exacte, servi par
+l'intégration Frigate de HA. Le bouton Vidéo n'existe que si `review_url` est
+renseigné : il ouvre cette page, qui lit la revue exacte (la future galerie,
+#33). Sinon, aucun bouton Vidéo : HA ne sert la vidéo d'une revue
+(`/api/frigate/<client_id>/vod/...`) qu'à un utilisateur connecté, et le clip
+d'un objet n'est jamais proposé à la place. Le bouton Direct ouvre la caméra
+(`entity_id:camera.x`). Le `tag` est court et stable
+(`frigate-<8 derniers caractères de l'instance>-<revue>`, 64 octets au plus,
+limite d'iOS).
 
 ## Choix par défaut
 
 | Question | Défaut retenu | Autres options |
 |---|---|---|
 | Départ du délai entre notifications | Premier envoi effectif de la règle pour une revue ; ni les mises à jour ni les détections suivantes ne le prolongent ; une revue retirée (tout marqué) ne compte pas | Dernière détection (comportement de l'intégration Netvue) |
-| Deux règles au même niveau | Contenu de la règle insérée en premier, dans l'ordre du formulaire ; son critique si une règle autorisée le demande | Fusionner les contenus |
+| Deux règles au même niveau | Contenu de la première règle de la liste du formulaire ; son critique si une règle autorisée le demande | Fusionner les contenus |
 | Seconde hausse de priorité | Une seule sonnerie prioritaire par revue et téléphone ; ensuite actualisation silencieuse. Champ 27 désactivé : aucune seconde sonnerie | Sonner à chaque hausse |
 | Jours et minuit | Le jour coché est celui du début de la plage (22 h-7 h le vendredi couvre samedi 3 h) | Jour civil courant |
 | Présence inconnue | Une personne indisponible n'est pas dans la zone : avec « toutes présentes », elle bloque l'envoi | La compter présente |
@@ -198,7 +199,7 @@ accès.
   sonner deux fois ; le message suivant de la revue (mise à jour, fin) la
   traite à nouveau.
 - Android et iOS réels non testés : remplacement, retrait, son critique,
-  ouverture du clip et `entity_id:` sont à vérifier sur les appareils.
+  ouverture de l'aperçu, de la page `review_url` et `entity_id:` sont à vérifier sur les appareils.
 - Android, à vérifier : après un balayage de la notification, une
   actualisation silencieuse (`alert_once`) recrée une notification qui peut
   sonner. Hypothèse non testée ; désactiver le champ 3 l'évite.
