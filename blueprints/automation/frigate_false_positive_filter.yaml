@@ -1,0 +1,285 @@
+blueprint:
+  name: Frigate – filtrage IA des faux positifs (BP1)
+  author: mtx26
+  description: >-
+    Marque ou démarque chaque objet Frigate d'après le verdict JSON enregistré
+    par l'IA de Frigate, vérifie la sous-étiquette puis publie
+    `{prefix}/blueprints/objects/evaluated`. Aucune notification.
+    Prérequis : intégration Frigate, MQTT et les trois `rest_command` décrites
+    dans docs/bp1.fr.md (docs/bp1.en.md en anglais).
+  domain: automation
+  source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_false_positive_filter.yaml
+  homeassistant:
+    min_version: "2025.4.0"
+  input:
+    frigate_instance:
+      name: Instance Frigate
+      description: >-
+        Entrée de l'intégration Frigate. Obligatoire si aucune caméra n'est
+        choisie ; sinon déduite des caméras, qui doivent toutes lui appartenir.
+      default: ""
+      selector:
+        config_entry:
+          integration: frigate
+    cameras:
+      name: Caméras Frigate
+      description: Vide = toutes les caméras de l'instance choisie.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            integration: frigate
+            domain: camera
+    api_connection:
+      name: Connexion API Frigate
+      description: >-
+        Préfixe des trois `rest_command` de cette instance :
+        `<nom>_event`, `<nom>_review` et `<nom>_sub_label`.
+      default: frigate_api
+      selector:
+        text:
+    mqtt_prefix:
+      name: Préfixe MQTT de Frigate
+      description: "`mqtt.topic_prefix` de cette instance."
+      default: frigate
+      selector:
+        text:
+    false_positive_label:
+      name: Sous-étiquette des faux positifs
+      description: Au plus 100 caractères ; la même dans la carte et BP2.
+      default: false_positive
+      selector:
+        text:
+    priority_accept_fields:
+      name: Champs d'acceptation prioritaire
+      description: Clés JSON ; une seule à `true` accepte l'objet.
+      default: []
+      selector:
+        text:
+          multiple: true
+    priority_reject_fields:
+      name: Champs de rejet prioritaire
+      description: Clés JSON ; une seule à `true` rejette l'objet, sauf acceptation prioritaire.
+      default: []
+      selector:
+        text:
+          multiple: true
+    debug:
+      name: Journal de décision
+      description: Écrit le motif de chaque décision (sans description IA).
+      default: false
+      selector:
+        boolean:
+
+# Each run re-reads Frigate, so runs are serialised and never act on stale state.
+mode: queued
+max: 100
+max_exceeded: warning
+
+trigger_variables:
+  mqtt_prefix: !input mqtt_prefix
+
+triggers:
+  - trigger: mqtt
+    topic: "{{ mqtt_prefix }}/tracked_object_update"
+    value_template: "{{ value_json.type if value_json is mapping else '' }}"
+    payload: description
+
+actions:
+  - variables:
+      cfg_instance: !input frigate_instance
+      cfg_cameras: !input cameras
+      api: !input api_connection
+      fp_label: !input false_positive_label
+      accept_fields: !input priority_accept_fields
+      reject_fields: !input priority_reject_fields
+      debug: !input debug
+      log_name: "blueprints.frigate_false_positive_filter.{{ this.entity_id }}"
+      event_id: "{{ trigger.payload_json.id | default('') | string }}"
+      message_camera: "{{ trigger.payload_json.camera | default('') | string }}"
+      # Scope: one Frigate instance, the cameras it owns, never widened.
+      scope: >-
+        {% set selected = cfg_cameras if cfg_cameras is list else ([cfg_cameras] if cfg_cameras else []) %}
+        {% set owners = selected | map('config_entry_id') | reject('none') | unique | list %}
+        {% set instance = cfg_instance or (owners[0] if owners | count == 1 else '') %}
+        {% if owners | count > 1 or (instance and owners | reject('eq', instance) | list) %}
+          {{ {'error': 'caméras de plusieurs instances Frigate'} }}
+        {% elif not instance or config_entry_attr(instance, 'domain') != 'frigate' %}
+          {{ {'error': 'instance Frigate absente ou introuvable'} }}
+        {% elif fp_label is not string or not (fp_label | trim) or fp_label | length > 100 or fp_label | is_number %}
+          {{ {'error': 'sous-étiquette invalide'} }}
+        {% elif api is not string or not (api | regex_match('^[a-z0-9_]+$')) %}
+          {{ {'error': 'nom de connexion API invalide'} }}
+        {% else %}
+          {% set pool = selected if selected else integration_entities('frigate') | select('match', 'camera\\.') | list %}
+          {% set ns = namespace(names=[], missing=[]) %}
+          {% for entity in pool %}
+            {% set name = state_attr(entity, 'camera_name') if config_entry_id(entity) == instance else none %}
+            {% if name %}{% set ns.names = ns.names + [name] %}
+            {% elif selected %}{% set ns.missing = ns.missing + [entity] %}{% endif %}
+          {% endfor %}
+          {{ {'error': '', 'cameras': ns.names, 'missing': ns.missing} }}
+        {% endif %}
+
+  - if: "{{ scope.error != '' }}"
+    then:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: "{{ log_name }}"
+          message: "Configuration refusée, aucune écriture : {{ scope.error }}."
+      - stop: Configuration invalide
+
+  - if: >-
+      {{ not (event_id | regex_match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'))
+         or (message_camera and message_camera not in scope.cameras) }}
+    then:
+      # A lost selected camera is never replaced by a wider scope: say so every time.
+      - if: "{{ debug or scope.missing }}"
+        then:
+          - action: system_log.write
+            data:
+              level: "{{ 'warning' if scope.missing else 'info' }}"
+              logger: "{{ log_name }}"
+              message: >-
+                Ignoré : identifiant invalide ou caméra hors périmètre
+                ({{ message_camera or 'inconnue' }}){{ ' ; caméras choisies introuvables ou indisponibles : '
+                ~ scope.missing | join(', ') if scope.missing else '' }}.
+      - stop: Hors périmètre
+
+  - action: "rest_command.{{ api }}_event"
+    data:
+      event_id: "{{ event_id }}"
+    response_variable: read
+    continue_on_error: true
+
+  - variables:
+      event: "{{ read.content if read is defined and read.status == 200 and read.content is mapping else {} }}"
+      camera: "{{ event.camera | default('') }}"
+      identity_error: >-
+        {% if not event %}lecture impossible (HTTP {{ read.status if read is defined else 'erreur' }})
+        {% elif event.id != event_id %}identifiant différent
+        {% elif camera not in scope.cameras %}caméra hors périmètre
+        {% elif message_camera and message_camera != camera %}caméra différente du message
+        {% endif %}
+  - if: "{{ identity_error | trim != '' }}"
+    then:
+      # Another automation may own this camera: out of scope is only worth a debug line.
+      - variables:
+          routine: "{{ (identity_error | trim).startswith('caméra hors') and not scope.missing }}"
+      - if: "{{ debug or not routine }}"
+        then:
+          - action: system_log.write
+            data:
+              level: "{{ 'info' if routine else 'warning' }}"
+              logger: "{{ log_name }}"
+              message: "Objet {{ event_id }} non traité : {{ identity_error | trim }}."
+      - stop: Identité non vérifiée
+
+  - variables:
+      description: "{{ event.data.description if event.data is mapping and event.data.description is string else '' }}"
+      decision: >-
+        {% set answer = description | from_json(default=none) %}
+        {% if answer is not mapping or answer.description is not string %}inconnu
+        {% else %}
+          {% set ns = namespace(accept=false, reject=false) %}
+          {% for key in accept_fields if key in answer and answer[key] is true %}{% set ns.accept = true %}{% endfor %}
+          {% for key in reject_fields if key in answer and answer[key] is true %}{% set ns.reject = true %}{% endfor %}
+          {% if ns.accept %}accepter
+          {% elif ns.reject %}rejeter
+          {% elif event.label in answer and answer[event.label] is true %}accepter
+          {% elif event.label in answer and answer[event.label] is false %}rejeter
+          {% else %}inconnu
+          {% endif %}
+        {% endif %}
+      current: "{{ event.sub_label or '' }}"
+      target: >-
+        {% if current not in ['', fp_label] %}conflit
+        {% elif decision == 'rejeter' and current == '' %}{{ fp_label }}
+        {% elif decision == 'accepter' and current == fp_label %}{{ '' }}
+        {% else %}aucune{% endif %}
+      expected: "{{ current if target in ['conflit', 'aucune'] else target }}"
+
+  - if: "{{ target == 'conflit' }}"
+    then:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: "{{ log_name }}"
+          message: "Objet {{ event_id }} ({{ camera }}) : sous-étiquette étrangère conservée, aucune écriture."
+  - if: "{{ debug }}"
+    then:
+      - action: system_log.write
+        data:
+          level: info
+          logger: "{{ log_name }}"
+          message: >-
+            Objet {{ event_id }} ({{ camera }}, {{ event.label }}) : décision {{ decision | trim }},
+            écriture {{ 'aucune' if target in ['conflit', 'aucune'] else ('retrait' if target == '' else 'marque') }}.
+
+  - if: "{{ target not in ['conflit', 'aucune'] }}"
+    then:
+      - action: "rest_command.{{ api }}_sub_label"
+        data:
+          event_id: "{{ event_id }}"
+          sub_label: "{{ target }}"
+        response_variable: written
+        continue_on_error: true
+      - if: "{{ written is not defined or written.status != 200 }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: "{{ log_name }}"
+              message: >-
+                Objet {{ event_id }} : écriture refusée (HTTP {{ written.status if written is defined else 'erreur' }}),
+                aucune confirmation ni nouvel essai.
+          - stop: Écriture refusée
+      # Frigate applies the sub label asynchronously: confirm only once a read shows it.
+      - variables:
+          state: attente
+      - repeat:
+          sequence:
+            - delay:
+                milliseconds: 500
+            - action: "rest_command.{{ api }}_event"
+              data:
+                event_id: "{{ event_id }}"
+              response_variable: reread
+              continue_on_error: true
+            - variables:
+                state: >-
+                  {% set e = reread.content if reread is defined and reread.status == 200 and reread.content is mapping else {} %}
+                  {% set d = e.data.description if e and e.data is mapping and e.data.description is string else '' %}
+                  {% if not e %}attente
+                  {% elif d != description %}remplacée
+                  {% elif (e.sub_label or '') == expected %}vérifiée
+                  {% else %}attente{% endif %}
+          until: "{{ state != 'attente' or repeat.index >= 10 }}"
+      - if: "{{ state != 'vérifiée' }}"
+        then:
+          - action: system_log.write
+            data:
+              level: "{{ 'info' if state == 'remplacée' else 'warning' }}"
+              logger: "{{ log_name }}"
+              message: >-
+                Objet {{ event_id }} : {{ 'description remplacée, la suivante sera évaluée'
+                if state == 'remplacée' else 'écriture non visible après 10 lectures' }} ; aucune confirmation.
+          - stop: État non vérifié
+
+  - action: "rest_command.{{ api }}_review"
+    data:
+      event_id: "{{ event_id }}"
+    response_variable: review
+    continue_on_error: true
+  - variables:
+      review_id: >-
+        {% set r = review.content if review is defined and review.status == 200 and review.content is mapping else {} %}
+        {% if r and r.camera == camera and r.data is mapping and event_id in (r.data.detections | default([])) %}{{ r.id }}{% else %}{{ none }}{% endif %}
+  - action: mqtt.publish
+    data:
+      topic: "{{ mqtt_prefix }}/blueprints/objects/evaluated"
+      payload: "{{ {'event_id': event_id, 'review_id': review_id, 'camera': camera} | to_json }}"
+      qos: 1
+      retain: false
