@@ -1,0 +1,63 @@
+# Prerequisites of the Frigate Smart Notifications blueprint, set up once,
+# next to examples/packages/frigate_api.yaml (Frigate API access shared with
+# the object filter blueprint, which brings frigate_api_review).
+# Copy both files to <config>/packages/ and enable packages in configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+# then restart Home Assistant. Guide: docs/frigate_smart_notifications.en.md
+
+rest_command:
+  # Two more reads of the same Frigate instance, with the same address as in
+  # frigate_api.yaml (internal port 5000, never exposed to the Internet).
+  # Another instance: copy them with its own prefix (frigate2_api_...).
+  # X-Cache-Bypass: Frigate's nginx otherwise serves JSON GET answers up to 5 s old.
+  frigate_api_review_id:
+    url: "http://frigate.example:5000/api/review/{{ review_id }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+  frigate_api_events:
+    url: "http://frigate.example:5000/api/event_ids?ids={{ ids }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+
+template:
+  # State of every automation made from the blueprint (notifications sent,
+  # their level, delays), kept across restarts.
+  - triggers:
+      - trigger: event
+        event_type: frigate_smart_notifications_store
+    sensor:
+      - name: Frigate Smart Notifications
+        unique_id: frigate_smart_notifications_store
+        icon: mdi:bell-badge
+        state: "{{ (this.attributes.store | default({})) | count }}"
+        attributes:
+          store: >-
+            {{ dict(this.attributes.store | default({}),
+                    **{trigger.event.data.key: trigger.event.data.value}) }}
+
+script:
+  # Wakes an automation up later without holding its queue (wait for the AI,
+  # shortest time between updates).
+  frigate_smart_notifications_timer:
+    alias: Frigate Smart Notifications timer
+    mode: parallel
+    max: 200
+    fields:
+      automation:
+        description: Entity id or id of the automation to wake up.
+      review_id:
+        description: Frigate review the automation will look at again.
+      seconds:
+        description: Seconds to wait.
+    sequence:
+      - delay:
+          seconds: "{{ seconds | float(0) }}"
+      - event: frigate_smart_notifications_timer
+        event_data:
+          automation: "{{ automation }}"
+          review_id: "{{ review_id }}"
