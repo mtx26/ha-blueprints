@@ -65,12 +65,12 @@ Exemple : [`examples/automation.yaml`](../examples/automation.yaml). Une seule a
    | Rejeter | vide | `POST /api/events/{id}/sub_label` avec la marque |
    | Accepter | la marque | `POST` avec `""`, ce qui la remet à vide |
    | Autre cas | vide ou la marque | Rien |
-   | Toute décision | autre valeur | Rien, avertissement « sous-étiquette étrangère » |
+   | Toute décision | autre valeur | Rien. Avertissement « sous-étiquette étrangère » pour un rejet, ligne de debug sinon |
 
-5. **Vérification.** Frigate applique le POST de façon asynchrone : environ 0,3 à 0,5 s mesurées sur Frigate 0.18.4. BP1 relit l'événement toutes les 0,5 s, dix fois au plus. Un POST refusé, une écriture jamais visible ou une description remplacée entre-temps arrêtent le traitement sans confirmation et sans nouveau POST. Le message de la nouvelle description relance une évaluation.
+5. **Vérification.** Frigate applique le POST de façon asynchrone : environ 0,3 à 0,5 s mesurées sur Frigate 0.18.4. BP1 relit l'événement toutes les 0,5 s, dix fois au plus, jusqu'à voir la valeur attendue. Ensuite seulement, il vérifie que la description n'a pas changé : l'évaluation suivante part ainsi d'une marque déjà appliquée. Un refus (HTTP 4xx) arrête tout de suite. Une erreur 5xx ou une absence de réponse peuvent cacher une écriture appliquée : BP1 relit aussi dans ce cas. Une écriture jamais visible ou une description remplacée arrêtent le traitement sans confirmation et sans nouveau POST. Le message de la nouvelle description relance une évaluation. Une écriture appliquée plus de 5 s après le POST reste un cas non couvert.
 6. **Confirmation.** Voir le contrat ci-dessous.
 
-Les exécutions sont en file (`mode: queued`, 100 au plus) : chacune relit Frigate, deux descriptions rapprochées ne se croisent pas.
+Les exécutions sont en file (`mode: queued`, 100 au plus) : chacune relit Frigate et ne confirme qu'un état relu.
 
 ## Contrat MQTT `{prefix}/blueprints/objects/evaluated`
 
@@ -98,8 +98,9 @@ Contrat de référence pour BP2 (#25).
 ## Limites et choix par défaut
 
 - **Préfixe MQTT et connexion saisis à la main.** Aucun modèle Home Assistant ne donne le préfixe d'une instance. L'intégration le garde en interne : l'attribut `client_id` des caméras est le `mqtt.client_id` de Frigate, pas le préfixe. Une erreur d'association reste sans écriture : un identifiant d'une autre instance renvoie 404.
-- **BP1 actif.** BP1 ne publie aucun état de présence. Une automatisation désactivée n'a aucun moyen de retirer un message retenu, et un message retenu signalerait à tort un BP1 actif. BP2 peut lire l'état `on`/`off` de l'automatisation BP1 choisie dans un sélecteur d'entité, mais ni son périmètre ni sa marque. Voir les questions ouvertes de #35.
-- **Pas de reprise.** Une description reçue pendant un arrêt de Home Assistant, ou rejetée parce que la file est pleine, n'est pas rattrapée. Il n'y a aucun balayage de l'historique. La description suivante du même objet est traitée.
+- **BP1 actif.** BP1 ne publie aucun état de présence. Une automatisation désactivée n'a aucun moyen de retirer un message retenu, et un message retenu signalerait à tort un BP1 actif. BP2 détecte BP1 par un sélecteur d'entité et lit l'état `on`/`off` de l'automatisation, pas son périmètre. La marque se saisit à la main dans BP1 et dans BP2.
+- **Pas de reprise (choix de la v1).** Un redémarrage de Home Assistant, la désactivation ou la modification de l'automatisation vident la file : l'évaluation en cours et celles en attente sont perdues. Une description reçue pendant un arrêt, ou rejetée parce que la file est pleine, n'est pas rattrapée. Il n'y a aucun balayage de l'historique. La description suivante du même objet est traitée.
+- **Sous-étiquettes écrites par Frigate.** Frigate 0.18.4 écrit lui-même `sub_label` pour la reconnaissance des visages, les plaques connues, la classification des oiseaux, les déclencheurs sémantiques et la classification d'objets personnalisée. BP1 n'écrase jamais une autre valeur : un objet reconnu ne sera donc jamais marqué. Éviter ces fonctions sur les caméras filtrées, ou accepter cette limite. L'API n'a pas d'écriture conditionnelle : une écriture de Frigate entre la lecture et le POST de BP1 peut être écrasée.
 - **Journal.** `rest_command` écrit un avertissement pour toute réponse HTTP ≥ 400, y compris le 404 normal d'une revue absente. On peut le masquer avec `logger: logs: homeassistant.components.rest_command: error`. BP1 journalise ses propres erreurs.
 - **Interface.** Sélecteurs et validation testés par le chargement du blueprint. L'affichage du formulaire dans l'interface n'est pas testé.
 

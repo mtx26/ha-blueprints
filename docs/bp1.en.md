@@ -65,12 +65,12 @@ For each `{mqtt_prefix}/tracked_object_update` message of type `description`:
    | Reject | empty | `POST /api/events/{id}/sub_label` with the mark |
    | Accept | the mark | `POST` with `""`, which clears it |
    | Any other case | empty or the mark | Nothing |
-   | Any decision | another value | Nothing, "foreign sub label" warning |
+   | Any decision | another value | Nothing. "Foreign sub label" warning on a rejection, debug line otherwise |
 
-5. **Verification.** Frigate applies the POST asynchronously, in about 0.3 to 0.5 s on Frigate 0.18.4. BP1 re-reads the event every 0.5 s, at most ten times. Processing stops without confirmation and without a new POST if the POST is refused, if the write never shows, or if the description changed meanwhile. The new description's message triggers a new evaluation.
+5. **Verification.** Frigate applies the POST asynchronously, in about 0.3 to 0.5 s on Frigate 0.18.4. BP1 re-reads the event every 0.5 s, at most ten times, until it sees the expected value. Only then does it check that the description did not change, so the next evaluation starts from a mark already applied. A refusal (HTTP 4xx) stops at once. A 5xx error or a missing answer may hide an applied write, so BP1 re-reads in that case too. Processing stops without confirmation and without a new POST if the write never shows or the description was replaced. The new description's message triggers a new evaluation. A write applied more than 5 s after the POST remains uncovered.
 6. **Confirmation.** See the contract below.
 
-Runs are queued (`mode: queued`, at most 100). Each run re-reads Frigate, so close descriptions never interleave.
+Runs are queued (`mode: queued`, at most 100). Each run re-reads Frigate and confirms only a state it has read back.
 
 ## MQTT contract `{prefix}/blueprints/objects/evaluated`
 
@@ -98,8 +98,9 @@ Reference contract for BP2 (#25).
 ## Limits and defaults
 
 - **MQTT prefix and connection are typed in.** No Home Assistant template gives an instance's prefix; the integration keeps it internally. The cameras' `client_id` attribute is Frigate's `mqtt.client_id`, not the prefix. A wrong pairing writes nothing, because an id from another instance gets a 404.
-- **BP1 active.** BP1 publishes no presence state. A disabled automation could not clear a retained message, which would then wrongly report BP1 as active. BP2 can read the `on`/`off` state of a BP1 automation picked with an entity selector, but neither its scope nor its mark. See the open questions of #35.
-- **No catch-up.** BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
+- **BP1 active.** BP1 publishes no presence state. A disabled automation could not clear a retained message, which would then wrongly report BP1 as active. BP2 detects BP1 through an entity selector and reads the automation's `on`/`off` state, not its scope. The mark is typed in both BP1 and BP2.
+- **No catch-up (v1 choice).** Restarting Home Assistant, or turning off or editing the automation, empties the queue: the running evaluation and the waiting ones are lost. BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
+- **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. BP1 never overwrites another value, so a recognised object is never marked. Avoid these features on filtered cameras, or accept that limit. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten.
 - **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, including the normal 404 of a missing review. Hide it with `logger: logs: homeassistant.components.rest_command: error`. BP1 logs its own errors.
 - **UI.** Selectors and validation are tested by loading the blueprint. The form rendering in the UI is not tested.
 

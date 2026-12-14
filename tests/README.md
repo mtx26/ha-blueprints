@@ -4,11 +4,11 @@
 
 ```sh
 tests/run.sh            # tous les groupes, puis la panne MQTT (quelques minutes)
-tests/run.sh contract   # un groupe : contract, api, scope, consumer ou outage
+tests/run.sh api,scope  # des groupes : contract, api, scope, consumer, reload ; ou outage seul
 tests/run.sh real       # contre un vrai Frigate 0.18.4 jetable
 ```
 
-Il faut Docker. Au premier lancement, le script télécharge deux fichiers épinglés par SHA-256 dans `tests/.cache/` : l'intégration Frigate 5.16.0 et `hass-web-proxy-lib` 0.0.8. Les images par défaut sont `ghcr.io/home-assistant/home-assistant:2026.12.2`, `eclipse-mosquitto:latest` et, pour `real`, `ghcr.io/blakeblackshear/frigate:0.18.4`. Les variables `HA_IMAGE`, `MQTT_IMAGE` et `FRIGATE_IMAGE` les remplacent.
+Il faut Docker. Au premier lancement, le script télécharge deux fichiers épinglés par SHA-256 dans `tests/.cache/` : l'intégration Frigate 5.16.0 et `hass-web-proxy-lib` 0.0.8. Les images par défaut sont `ghcr.io/home-assistant/home-assistant:2026.12.2`, `eclipse-mosquitto:2.1.2` (épinglée par empreinte) et, pour `real`, `ghcr.io/blakeblackshear/frigate:0.18.4`. Les variables `HA_IMAGE`, `MQTT_IMAGE` et `FRIGATE_IMAGE` les remplacent.
 
 Chaque lancement crée un réseau Docker `--internal` nommé `bp1-test-<pid>`, sans port publié. Il y lance deux conteneurs, plus Frigate pour `real`, avec des volumes temporaires. Le `trap` de sortie supprime le tout. Rien ne joint Internet ni une instance réelle.
 
@@ -25,9 +25,10 @@ Chaque lancement crée un réseau Docker `--internal` nommé `bp1-test-<pid>`, s
 | Groupe | Cas rejoués |
 |---|---|
 | `contract` | `priority_cases` (lignes, clé dans les deux listes, configuration par défaut, autre label `car`) avec une sous-étiquette initiale vide puis `false_positive`, `write_cases` dont les conflits, chacun en variantes `compact` et `spaced`. `structure_cases` avec les deux états initiaux. `sequences` dans les deux variantes. |
-| `api` | Cache nginx contourné, POST visible après 3 lectures, POST jamais visible (dix relectures), POST refusé (403), lecture en erreur (500), description remplacée puis réévaluée, revue trouvée, revue d'une autre caméra, revue en erreur, revue absente puis disponible, message en double, deux corrections rapides. |
-| `scope` | Message sans caméra, caméra hors de tout périmètre, deux instances avec caméras homonymes et marque personnalisée, mauvais préfixe (404), même identifiant sur les deux instances, sélection mixte, aucune instance, instance indisponible puis revenue, nom affiché changé, identifiant d'entité changé avec ou sans sélection, caméra ajoutée après coup. |
+| `api` | Cache nginx contourné, POST visible après 3 lectures, POST jamais visible (dix relectures), POST refusé (403), lecture en erreur (500), description remplacée puis réévaluée, revue trouvée, revue d'une autre caméra, revue en erreur, revue absente puis disponible, message en double, deux corrections rapides. Description remplacée avant que l'écriture soit visible. POST appliqué mais réponse perdue (502 ou délai dépassé), avec ou sans écriture visible. |
+| `scope` | Message sans caméra, caméra hors de tout périmètre, deux instances avec caméras homonymes et marque personnalisée, mauvais préfixe (404), même identifiant sur les deux instances, sélection mixte, aucune instance, instance indisponible puis revenue, nom affiché changé, identifiant d'entité changé avec ou sans sélection, caméra ajoutée après coup. Nom de caméra numérique (`123`), marques `True` et `None`, nom de caméra invalide venu de MQTT jamais recopié au journal. |
 | `consumer` | Aucun abonné (BP2 absent), confirmation non retenue, aucune erreur au journal, journal de décision sans texte de l'IA. |
+| `reload` | Automatisation arrêtée pendant une vérification avec deux descriptions en file : aucune n'est rejouée. La suivante est traitée. Démontre l'absence de reprise de la v1 : un redémarrage vide aussi la file. |
 | `outage` | Broker arrêté pendant la vérification d'une écriture : un seul POST, la marque reste, puis la description suivante est traitée et confirmée après reconnexion. |
 | `real` | Vrai Frigate 0.18.4 : rejet marqué, vérifié et confirmé avec `review_id` nul, verdict répété, chaîne `"true"`, texte libre, acceptation qui retire la marque, sous-étiquette étrangère conservée, identifiant inconnu (404). |
 
@@ -49,6 +50,15 @@ Home Assistant 2026.12.2, intégration Frigate 5.16.0, Frigate 0.18.4.
 | Nom d'action modélisé (`rest_command.{{ api }}_event`) | Accepté | Tous les groupes | — |
 | Lecture fraîche de l'API Frigate | Cache nginx de 5 s sur les réponses JSON | `nginx.conf` de l'image 0.18.4 ; premier essai `real` sans l'en-tête : décisions sur des descriptions périmées ; groupe `api` vérifie l'en-tête | En-tête `X-Cache-Bypass: 1` |
 | Délai d'application du POST `sub_label` | 0,3 à 0,5 s mesurées | Groupe `real` | Relectures bornées |
-| BP1 actif vu depuis BP2 | État `on`/`off` d'une automatisation lisible ; périmètre et marque non lisibles | Non testé dans BP2 | Question ouverte #35 |
-| Persistance des exécutions en file après redémarrage | Non testée ; HA ne conserve pas la file | — | Aucune reprise (documenté) |
+| BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | Non testé ici (BP2) | Marque saisie à la main dans BP1 et BP2 |
+| Persistance des exécutions en file | Aucune : arrêter l'automatisation vide la file ; un redémarrage fait de même (non rejoué) | Groupe `reload` | Aucune reprise (choix de la v1) |
 | Rendu du formulaire dans l'interface | Non testé | — | — |
+
+## Non couvert
+
+- Import du blueprint et rendu du formulaire par l'interface de Home Assistant.
+- Détection de BP1 actif par BP2 (sélecteur d'entité côté BP2) et parcours couplé BP1 + BP2.
+- Vraies réponses d'IA : modèle local contre fournisseur distant. Les réponses sont synthétiques (#26).
+- Revue réelle : Frigate ne crée pas de revue pour un événement manuel. La recherche de revue est testée sur le simulateur et sur le 404 réel.
+- Redémarrage réel de Home Assistant : l'arrêt de l'automatisation sert d'équivalent (groupe `reload`).
+- Écriture de Frigate appliquée plus de 5 s après le POST.
