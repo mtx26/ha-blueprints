@@ -1,0 +1,40 @@
+# BP2 test instance: internal Docker network only, no Internet, no real phone.
+homeassistant:
+  name: BP2 test
+  time_zone: Europe/Paris
+  latitude: 0
+  longitude: 0
+  elevation: 0
+  unit_system: metric
+  packages: !include_dir_named packages
+http:
+logger:
+  default: warning
+  logs:
+    homeassistant.components.automation: info
+    homeassistant.components.rest_command: info
+zone:
+  - name: Work
+    latitude: 1
+    longitude: 1
+    radius: 100
+person:
+  - name: Alice
+    id: alice
+    device_trackers: [device_tracker.alice]
+  - name: Bob
+    id: bob
+    device_trackers: [device_tracker.bob]
+frigate:
+  - client_id: frigate_a
+    cameras: [cam_a, cam_b, cam_c, cam_d]
+  - client_id: frigate_b
+    cameras: [cam_a]
+bp2_test:
+  push_url: http://bp2-mock:8080/push
+  phones:
+    - {name: Pixel, os: Android}
+    - {name: iPhone, os: iOS}
+    - {name: Tablet, os: Android}
+    - {name: Broken, os: Android}
+automation: !include automations.yaml
