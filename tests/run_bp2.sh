@@ -13,7 +13,7 @@ WHAT=${1:-all}
 OUT=${2:-$(mktemp -d "${TMPDIR:-/tmp}/bp2-out.XXXXXX")}
 HA_IMAGE=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.12.2}
 MQTT_IMAGE=${MQTT_IMAGE:-eclipse-mosquitto:2.1.2@sha256:6f8d8a947c506f8a2290ec65cd4bd2bc7cb4d43fb5f6271f861cb013e2ef9797}
-P=bp2-$$
+P=${BP2_RUN:-bp2-$$}
 mkdir -p "$OUT"
 
 if [[ $WHAT == unit || $WHAT == all ]]; then

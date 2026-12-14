@@ -532,11 +532,20 @@ async def s13(s):
     review("b", "r13b", "cam_a", [("e13b", "car")])  # instance b's rule only wants people
     pub("frigate/reviews", {"type": "new", "after": {"id": "r13x", "camera": "cam_zz", "severity": "alert",
                                                     "data": {"detections": ["e13x"], "objects": ["person"]}}})
+    # A person on instance b's cam_a: instance a's rule takes people on its cam_a, only the instance differs.
+    review("b", "r13c", "cam_a", [("e13c", "person")])
+    describe("b", "e13c", {"description": "Passage", "person": True})
+    confirm("b", "e13c", "r13c")
     await s.at(10)
     s.record("r13a")
     s.check(len([p for p in pushes("r13a", s.t0) if p["phone"] == "Pixel"]) == 1, "instance a notified")
     s.check(not pushes("r13b", s.t0) and not pushes("r13x", s.t0), "instance b rule and unknown camera: nothing")
     s.check(all(c["instance"] == "a" for c in CALLS if "e13a" in c["path"]), "instance a API only for its review")
+    tag_b = f"frigate-{STATE['info']['frigate']['frigate_b'][-8:]}-r13c"
+    s.check([(p["phone"], p["data"].get("tag")) for p in pushes("r13c", s.t0) if kind(p) != "update"] == [("Pixel", tag_b)],
+            "instance b person: instance b's automation only (no iPhone, no Broken from instance a)")
+    s.check(any("e13c" in c["path"] for c in CALLS) and all(c["instance"] == "b" for c in CALLS if "e13c" in c["path"]),
+            "instance b API only for its review")
 
 
 @scenario("S14", "Panne de l'API Frigate", "#40 panne API, reprises bornées")
@@ -749,6 +758,29 @@ async def s27(s):
     s.check([kind(p) for p in marked if p["phone"] == "Pixel"] == ["ring"],
             "BP2 set to false_positive (other automation): faux_positif is not its mark, sent")
     s.record("r27a", "excl_mark")
+
+
+@scenario("S28", "Confirmation BP1 avant le message de description", "#37 confirmation puis description")
+async def s28(s):
+    objects = {"r28a": None, "r28b": "false_positive"}
+    for rid in objects:
+        review("b", rid, "cam_a", [("e" + rid[1:], "person")])
+    await s.at(2)
+    for rid, sub_label in objects.items():  # Frigate saved the description, BP1 confirmed, the message is late
+        mark("b", "e" + rid[1:], sub_label)
+        describe("b", "e" + rid[1:], {"description": "Passage", "person": sub_label is None}, publish=False)
+        confirm("b", "e" + rid[1:], rid)
+    await s.at(4)
+    for rid in objects:
+        describe("b", "e" + rid[1:], FRIGATE["b"]["events"]["e" + rid[1:]]["data"]["description"])
+    await s.at(5.5)
+    s.check(why("r28a", "excl") == ["allowed"], f"the description message keeps the earlier confirmation ({why('r28a', 'excl')})")
+    await s.at(10)
+    got = [p for p in pushes("r28a", s.t0) if kind(p) != "update"]
+    s.check(len(got) == 1 and 1.5 <= s.t(got[0]["t"]) <= 3.5,
+            "unmarked: one ring at the confirmation, before the description message and the 8 s deadline")
+    s.check(not pushes("r28b", s.t0), "marked: nothing, before or after the description message")
+    s.record("r28a", "excl")
 
 
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")
