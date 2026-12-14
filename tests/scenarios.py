@@ -4,6 +4,7 @@ Frigate-like MQTT messages are published to the test broker; the bp1_test fixtur
 simulates two Frigate 0.18.4 APIs (127.0.0.1:5000 and :5001) and exposes a control
 API (127.0.0.1:5099). Every case checks the reads, the POSTs, the final sub label
 in Frigate and the confirmations seen on {prefix}/blueprints/objects/evaluated.
+Every message seen on the test broker is appended to /out/mqtt-trace.txt.
 """
 
 import itertools
@@ -24,6 +25,9 @@ MARK = CONTRACT["bp1_config"]["mark"]
 MARK2 = "faux_positif"  # custom mark of the instance 2 automation
 BLUEPRINT = "mtx26/frigate_false_positive_filter.yaml"
 STATE_FILE = "/config/outage.json"
+TRACE_FILE = "/out/mqtt-trace.txt"
+# BP2 waits 8 s at most for a confirmation: BP1 must confirm well before, with room for a slow CI.
+MAX_CONFIRM_DELAY = 5.0
 
 failures: list[str] = []
 counter = itertools.count(1)
@@ -75,29 +79,52 @@ def wait_until(predicate, timeout, step=0.1):
     return predicate()
 
 
+def anonymous(payload):
+    """The AI text is replaced by its length; ids and camera names are synthetic."""
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        return payload.decode(errors="replace")
+    if isinstance(data, dict) and isinstance(data.get("description"), str):
+        data["description"] = f"<{len(data['description'])} chars>"
+    return json.dumps(data, ensure_ascii=False)
+
+
 class Broker:
-    """Publishes Frigate-like messages and records every BP1 confirmation (simulated BP2 consumer)."""
+    """Publishes Frigate-like messages, traces the broker and records every BP1 confirmation (simulated BP2 consumer)."""
 
     def __init__(self, reader=None):
         # reader(inst, event_id) -> sub label in Frigate right now, as a BP2 consumer would re-read it.
         self.reader = reader or (lambda inst, eid: (lambda r: r[1].get("sub_label") if r[0] == 200 else "?")(
             http("GET", f"{SIM[inst]}/_sim/raw/{eid}")))
         self.confirmations: list[dict] = []
+        self.trace: list[str] = []
         self.lock = threading.Lock()
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"bp1-driver-{time.time()}")
+        # MQTT 5 with retain-as-published: the retain flag is the publisher's, not the broker's forwarding one.
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"bp1-driver-{time.time()}",
+                                  protocol=mqtt.MQTTv5)
         self.client.on_message = self.on_message
-        self.client.on_connect = lambda c, u, f, rc, p=None: c.subscribe("+/blueprints/objects/evaluated", qos=2)
+        self.client.on_connect = lambda c, u, f, rc, p=None: self.subscribe()
         self.client.connect("mqtt", 1883)
         self.client.loop_start()
         wait_until(lambda: self.client.is_connected(), 10)
 
+    def subscribe(self):
+        self.client.subscribe("#", options=mqtt.SubscribeOptions(qos=2, retainAsPublished=True))
+
     def on_message(self, client, userdata, msg):
+        now = time.time()
+        with self.lock:
+            self.trace.append(f"{time.strftime('%H:%M:%S', time.gmtime(now))}.{int(now % 1 * 1000):03d} "
+                              f"qos {msg.qos} retain {int(msg.retain)} {msg.topic} {anonymous(msg.payload)}")
+        if not msg.topic.endswith("/blueprints/objects/evaluated"):
+            return
         payload = json.loads(msg.payload)
         inst = 2 if msg.topic.startswith("frigate2/") else 1
         seen = self.reader(inst, payload.get("event_id"))
         with self.lock:
             self.confirmations.append({"topic": msg.topic, "payload": payload, "qos": msg.qos,
-                                       "retain": msg.retain, "seen": seen, "t": time.time()})
+                                       "retain": msg.retain, "seen": seen, "t": now})
 
     def publish(self, topic, payload, retain=False):
         self.client.publish(topic, payload if isinstance(payload, str) else json.dumps(payload), qos=1, retain=retain).wait_for_publish(5)
@@ -109,6 +136,8 @@ class Broker:
     def close(self):
         self.client.loop_stop()
         self.client.disconnect()
+        with open(TRACE_FILE, "a", encoding="utf-8") as out:
+            out.writelines(line + "\n" for line in self.trace)
 
 
 def automations():
@@ -153,6 +182,7 @@ def evaluate(broker, *, inst=1, camera="garden", label="person", stored, before=
     if send_camera:
         msg["camera"] = camera
     before_states = automations()
+    start = time.time()
     broker.publish(f"{PREFIX[inst]}/tracked_object_update", msg)
     done = settle(before_states, expect_run)
     time.sleep(0.2)  # let the last confirmation reach the driver
@@ -163,11 +193,11 @@ def evaluate(broker, *, inst=1, camera="garden", label="person", stored, before=
         "posts": [r["body"]["subLabel"] for r in requests if r["method"] == "POST"],
         "reads": sum(1 for r in requests if r["path"].startswith("/api/events/") and r["method"] == "GET"),
         "review_reads": sum(1 for r in requests if r["path"].startswith("/api/review/")),
-        "confirmations": broker.of(event_id), "camera": camera,
+        "confirmations": broker.of(event_id), "camera": camera, "start": start,
     }
 
 
-def expect(r, name, *, final, posts, confirmed=True, review_id=None, mark=MARK):
+def expect(r, name, *, final, posts, confirmed=True, review_id=None, mark=MARK, max_delay=MAX_CONFIRM_DELAY):
     """Common checks: final state, POSTs, and a single confirmation only once the state is visible."""
     problems = []
     if not r["done"]:
@@ -188,6 +218,8 @@ def expect(r, name, *, final, posts, confirmed=True, review_id=None, mark=MARK):
                 problems.append(f"qos {c['qos']} retain {c['retain']}")
             if c["seen"] != final:
                 problems.append(f"confirmed while Frigate showed {c['seen']!r}")
+            if max_delay is not None and c["t"] - r["start"] > max_delay:
+                problems.append(f"confirmed {c['t'] - r['start']:.2f} s after the description > {max_delay} s")
     elif conf:
         problems.append(f"unexpected confirmation {conf}")
     check(not problems, name, "; ".join(problems))
@@ -449,7 +481,8 @@ def api_and_mqtt(broker):
     r = evaluate(broker, stored=reject, knobs={"status_after_apply": 502, "visible_after_reads": 1})
     expect(r, "POST answered 502 but applied: verified then confirmed", final=MARK, posts=[MARK])
     r = evaluate(broker, stored=reject, knobs={"delay_after_apply": 11})
-    expect(r, "POST timed out but applied: verified then confirmed", final=MARK, posts=[MARK])
+    # The 10 s timeout of rest_command comes first: this confirmation arrives after BP2's 8 s wait.
+    expect(r, "POST timed out but applied: verified then confirmed", final=MARK, posts=[MARK], max_delay=None)
     r = evaluate(broker, stored=reject, knobs={"status_after_apply": 502, "visible_after_reads": 50})
     expect(r, "POST answered 502, never visible: no confirmation, no retry", final=None, posts=[MARK], confirmed=False)
 
@@ -576,7 +609,8 @@ def scope_cases(broker, e1, e2):
 def consumer_and_logs(broker):
     print("# #43: no consumer, retain false, debug log content")
     reject = serialize({"description": "Ombre secrète", "person": False}, "compact")
-    broker.client.unsubscribe("+/blueprints/objects/evaluated")
+    broker.trace.append("--- trace paused: no subscriber while BP1 publishes (consumer group)")
+    broker.client.unsubscribe("#")
     time.sleep(0.3)
     log()
     r = evaluate(broker, camera="front", stored=reject)
@@ -596,7 +630,7 @@ def consumer_and_logs(broker):
     debug = [l["message"] for l in lines if l["logger"].startswith("blueprints.")]
     check(any("décision rejeter" in m for m in debug) and not any("Ombre" in m for m in debug),
           "debug log: decision without the AI description", debug)
-    broker.client.subscribe("+/blueprints/objects/evaluated", qos=2)
+    broker.subscribe()
     time.sleep(0.3)
 
 
@@ -695,7 +729,7 @@ def real():
         final = frigate_sub_label(1, event_id)
         ok = final == expect_final and len(new) == (1 if confirmed else 0) and all(
             c["seen"] == expect_final and c["payload"] == {"event_id": event_id, "review_id": None, "camera": "front"}
-            and c["qos"] == 1 and not c["retain"] for c in new)
+            and c["qos"] == 1 and not c["retain"] and c["t"] - start <= MAX_CONFIRM_DELAY for c in new)
         delay = f" ({new[0]['t'] - start:.2f} s to confirmation)" if new else ""
         check(ok, name + delay, f"final {final!r}, confirmations {new}")
 

@@ -3,6 +3,7 @@
 # simulated Frigate 0.18.4 APIs, on an internal Docker network with no published port.
 # Usage: tests/run.sh [contract,api,scope,consumer,reload|outage]   (needs Docker; downloads two pinned files once)
 #        tests/run.sh real   same environment with a disposable Frigate 0.18.4 instead of the simulations
+# BP1_OUT: output directory (default: a new temporary one) for mqtt-trace.txt, the trace of the test broker.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,8 +26,11 @@ mkdir -p "$CACHE"
 fetch "$FRIGATE_HASS_URL" "$FRIGATE_HASS_SHA" frigate-hass-integration-5.16.0.tar.gz
 fetch "$PROXY_LIB_URL" "$PROXY_LIB_SHA" "$PROXY_LIB"
 
-RUN=bp1-test-$$
+RUN=${BP1_RUN:-bp1-test-$$}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bp1-test.XXXXXX")
+OUT=${BP1_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/bp1-out.XXXXXX")}
+mkdir -p "$OUT"
+rm -f "$OUT/mqtt-trace.txt"
 cleanup() {
   docker rm -f "$RUN-ha" "$RUN-mqtt" "$RUN-frigate" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
@@ -66,7 +70,7 @@ docker run -d --name "$RUN-mqtt" --network "$RUN" --network-alias mqtt --memory 
   -v "$WORK/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" "$MQTT_IMAGE" >/dev/null
 docker run -d --name "$RUN-ha" --network "$RUN" --memory 2g --user "$(id -u):$(id -g)" \
   -e HOME=/tmp -e TZ=UTC -e PYTHONPATH="/deps/$PROXY_LIB" \
-  -v "$WORK/config:/config" -v "$WORK/deps:/deps:ro" -v "$ROOT/tests:/tests:ro" \
+  -v "$WORK/config:/config" -v "$WORK/deps:/deps:ro" -v "$ROOT/tests:/tests:ro" -v "$OUT:/out" \
   --entrypoint python "$HA_IMAGE" -m homeassistant -c /config --skip-pip >/dev/null
 
 scenarios() { docker exec "$RUN-ha" python /tests/scenarios.py "$@"; }
@@ -84,6 +88,7 @@ if [ -z "${1:-}" ] || [ "${1:-}" = outage ]; then
   docker start "$RUN-mqtt" >/dev/null
   scenarios outage-check || status=1
 fi
+echo "Trace of the test broker: $OUT/mqtt-trace.txt ($(wc -l < "$OUT/mqtt-trace.txt" 2>/dev/null || echo 0) messages)"
 if [ "$status" -ne 0 ]; then
   echo "--- Home Assistant log (tail)"; docker logs --tail 60 "$RUN-ha" 2>&1 | grep -v DEBUG || true
 fi
