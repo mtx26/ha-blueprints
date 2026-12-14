@@ -24,6 +24,16 @@ rest_command:
       X-Cache-Bypass: "1"
     timeout: 10
 
+# The state is kept by the sensor itself (restored at start); its history is
+# useless and larger than the recorder accepts (16 KB per attribute).
+recorder:
+  exclude:
+    entities:
+      - sensor.frigate_smart_notifications
+    event_types:
+      - frigate_smart_notifications_store
+      - frigate_smart_notifications_timer
+
 template:
   # State of every automation made from the blueprint (notifications sent,
   # their level, delays), kept across restarts.
@@ -49,7 +59,7 @@ script:
     max: 200
     fields:
       automation:
-        description: Entity id or id of the automation to wake up.
+        description: State key of the automation to wake up.
       review_id:
         description: Frigate review the automation will look at again.
       seconds:
@@ -61,3 +71,18 @@ script:
         event_data:
           automation: "{{ automation }}"
           review_id: "{{ review_id }}"
+  # Sends one notification. Started apart by the automation: a phone whose
+  # notify action is missing (no push, disabled) fails here alone, after the
+  # automation has kept its state.
+  frigate_smart_notifications_send:
+    alias: Frigate Smart Notifications send
+    mode: parallel
+    max: 200
+    fields:
+      service:
+        description: Notify action of the phone.
+      data:
+        description: Data of the notification.
+    sequence:
+      - action: "{{ service }}"
+        data: "{{ data }}"

@@ -127,8 +127,10 @@ blueprint:
           name: Rules
           description: >-
             Every enabled rule is evaluated; a phone gets the highest level any
-            rule allows. Empty lists mean all (cameras of the instance, objects,
-            residents).
+            rule allows, with the content of the first such rule in this list.
+            Empty lists mean all (cameras of the instance, objects, residents).
+            "Ring again once when the priority rises": a single second ring per
+            review and phone; off, a rise only updates the notification quietly.
           selector:
             object:
               multiple: true
@@ -271,7 +273,7 @@ blueprint:
                   selector:
                     boolean: {}
                 renotify_on_priority:
-                  label: Ring again when the priority rises
+                  label: Ring again once when the priority rises
                   default: true
                   selector:
                     boolean: {}
@@ -312,7 +314,7 @@ blueprint:
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
-                  label: Video button
+                  label: Video button (clip of the shown object)
                   default: true
                   selector:
                     boolean: {}
@@ -371,7 +373,8 @@ variables:
   fp_label: !input false_positive_label
   review_url: !input review_url
   store_entity: sensor.frigate_smart_notifications
-  key: "{{ this.attributes.id | default(this.entity_id, true) }}"
+  # Prefixed: the UI writes numeric ids, and a number cannot key the state.
+  key: "{{ 'id_' ~ this.attributes.id | default(this.entity_id, true) }}"
   # Camera entity of each camera of the instance, by its name in Frigate.
   cams: >-
     {% set ns = namespace(d={}) %}
@@ -405,10 +408,12 @@ variables:
     {% if trigger.id == 'description' and payload is mapping and payload.type == 'description' %}{{ payload.id | default('') | string }}
     {% elif trigger.id == 'evaluated' and payload is mapping %}{{ payload.event_id | default('') | string }}
     {% else %}{% endif %}
-  msg_camera: >-
-    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{{ payload.after.camera | default('') }}
-    {% elif trigger.platform == 'mqtt' and payload is mapping %}{{ payload.camera | default('') }}
-    {% else %}{% endif %}
+  # In a dict: a camera named "123" would otherwise read as a number.
+  msg: >-
+    {% set c = '' %}
+    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{% set c = payload.after.camera %}
+    {% elif trigger.platform == 'mqtt' and payload is mapping %}{% set c = payload.camera %}{% endif %}
+    {{ {'camera': c | default('', true) | string} }}
 
 actions:
   # Read here, not with the trigger: a queued run must see the state the previous run left.
@@ -418,7 +423,7 @@ actions:
         {% set s = (state_attr(store_entity, 'store') or {}).get(key) %}
         {{ s if s is mapping else {'v': 0, 'reviews': {}, 'evaluated': {}} }}
   # Unknown camera of a named instance: another instance, or a camera entity unavailable.
-  - condition: "{{ msg_camera == '' or msg_camera in cams }}"
+  - condition: "{{ msg.camera == '' or msg.camera in cams }}"
   - condition: "{{ rid == '' or rid is match(valid_id) }}"
   - condition: "{{ eid == '' or eid is match(valid_id) }}"
   - condition: "{{ rid != '' or eid != '' }}"
@@ -437,9 +442,10 @@ actions:
         {% if trigger.id == 'review' %}
           {% set a = payload.after %}{% set d = a.data if a.data is mapping else {} %}
           {% set base = old if old is mapping else {'phones': {}, 'sent': {}} %}
-          {{ dict(base, camera=a.camera, severity=a.severity,
-                  detections=((base.detections or []) + (d.detections or [])) | map('string') | unique | list,
-                  labels=((base.labels or []) + ((d.objects or []) | map('replace', '-verified', '') | list)) | unique | list,
+          {{ dict(base, camera=a.camera | string, severity=a.severity,
+                  detections=((base.get('detections') or []) + (d.detections or [])) | map('string')
+                             | select('match', valid_id) | unique | list,
+                  labels=((base.get('labels') or []) + ((d.objects or []) | map('replace', '-verified', '') | list)) | unique | list,
                   start=a.start_time, end=a.end_time, seen=now_ts) }}
         {% else %}{{ old }}{% endif %}
   # The object's review, unknown here: ask Frigate (404 until the review exists, then its message comes).
@@ -465,15 +471,16 @@ actions:
   - variables:
       rv: >-
         {% if rv is mapping %}{{ rv }}
-        {% elif api_review is defined and api_review is mapping and api_review.camera in cams
+        {% elif api_review is defined and api_review is mapping and api_review.camera | string in cams
+              and api_review.id | string is match(valid_id)
               and (eid == '' or eid in (api_review.data.detections or [])) %}
           {% set d = api_review.data if api_review.data is mapping else {} %}
-          {{ {'phones': {}, 'sent': {}, 'camera': api_review.camera, 'severity': api_review.severity,
-              'detections': (d.detections or []) | map('string') | list,
+          {{ {'phones': {}, 'sent': {}, 'camera': api_review.camera | string, 'severity': api_review.severity,
+              'detections': (d.detections or []) | map('string') | select('match', valid_id) | list,
               'labels': (d.objects or []) | map('replace', '-verified', '') | unique | list,
               'start': api_review.start_time, 'end': api_review.end_time, 'seen': now_ts} }}
         {% else %}{{ none }}{% endif %}
-      rid: "{{ rid or (api_review.id if api_review is defined and api_review is mapping else '') }}"
+      rid: "{{ rid or (api_review.id | string if rv is mapping and api_review is defined and api_review is mapping else '') }}"
   - if: "{{ rv is not mapping }}"
     then:
       # No review yet: keep the confirmation, the review's message brings the object back.
@@ -484,21 +491,24 @@ actions:
               key: "{{ key }}"
               value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
       - stop: No review for this message
+  - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 }}"
   - condition: >-
-      {{ rv.camera in cams and (eid == '' or eid in rv.detections) and (msg_camera == '' or msg_camera == rv.camera) }}
+      {{ rv.camera in cams and (eid == '' or eid in rv.detections) and (msg.camera == '' or msg.camera == rv.camera) }}
   # Rules that may concern this review, before reading its objects.
   - variables:
       candidate: >-
         {% set c = namespace(ok=false) %}
-        {% for r in rules_in if r.get('enabled', true) and rv.severity in (r.get('severities') or ['alert']) %}
+        {% for r in rules_in if r.get('enabled', true) and rv.severity in (r.get('severities') or ['alert'])
+                                and ((r.get('cameras') or []) | count == 0 or cams.get(rv.camera) in r.get('cameras')) %}
           {% set c.ok = true %}
         {% endfor %}
         {{ c.ok or (rv.phones or {}) | count > 0 }}
-  - if: "{{ candidate and rv.detections | count > 0 }}"
+  - condition: "{{ candidate }}"
+  - if: "{{ rv.detections | count > 0 }}"
     then:
       - action: "rest_command.{{ api }}_events"
         data:
-          ids: "{{ rv.detections[:50] | join(',') }}"
+          ids: "{{ rv.detections[:50] | join(',') | urlencode }}"
         response_variable: objects
         continue_on_error: true
   - variables:
@@ -620,7 +630,7 @@ actions:
           {%- elif not cool_ok and not (prio and r.get('priority_ignores_cooldown', true)) -%}{%- set status = 'delay' -%}
           {%- else -%}{%- set status = 'allowed' -%}
           {%- endif -%}
-          {%- if status == 'waiting' -%}{%- set ns.pending = true -%}{%- endif -%}
+          {%- if status in ['waiting', 'held'] and not past -%}{%- set ns.pending = true -%}{%- endif -%}
           {%- if status == 'allowed' -%}
             {%- set ns.any_allowed = true -%}
             {%- if not already -%}
@@ -645,7 +655,7 @@ actions:
           {%- if mine | count > 0 and mine | rejectattr('status', 'eq', 'rejected') | list | count == 0 -%}
             {%- if shown -%}
               {%- set p.actions = p.actions + [{'device': dev, 'kind': 'withdraw', 'service': phones[dev],
-                                                'data': {'message': 'clear_notification', 'data': {'tag': 'frigate-' ~ instance[:8] ~ '-' ~ rid}}}] -%}
+                                                'data': {'message': 'clear_notification', 'data': {'tag': 'frigate-' ~ instance ~ '-' ~ rid}}}] -%}
               {%- set rec.v = dict(prev, active=false, at=now_ts) -%}
             {%- endif -%}
           {%- elif ok | count > 0 -%}
@@ -664,13 +674,13 @@ actions:
             {%- endfor -%}
             {%- set title = fill.t or cam_name -%}
             {%- set message = fill.m or text or objs or cam -%}
-            {%- set tag = 'frigate-' ~ instance[:8] ~ '-' ~ rid -%}
+            {%- set tag = 'frigate-' ~ instance ~ '-' ~ rid -%}
             {%- set review_page = (review_url or '/api/frigate/{client_id}/notifications/{review_id}/review_preview.gif')
                                   | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
             {%- set live = 'entity_id:' ~ cams[cam] -%}
             {%- set tap = {'review': review_page, 'live': live}.get(r.get('tap_action') or 'review') -%}
-            {%- set video = '/api/frigate/' ~ client_id ~ '/vod/' ~ cam ~ '/start/' ~ (rv.start | float(now_ts) | int)
-                            ~ '/end/' ~ ((rv.end if rv.end is number else now_ts) | int + 1) ~ '/index.m3u8' -%}
+            {#- Served without login by the integration's notification proxy (its /vod/ needs a login). -#}
+            {%- set video = '/api/frigate/' ~ client_id ~ '/notifications/' ~ (cr.image or rv.detections | first) ~ '/' ~ cam ~ '/clip.mp4' -%}
             {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if r.get('video_button', true) else [])
                               + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
             {%- set data = {'tag': tag, 'group': 'frigate-' ~ cam} -%}
@@ -711,7 +721,7 @@ actions:
           {%- if rec.v -%}{%- set p.phones = dict(p.phones, **{dev: rec.v}) -%}{%- endif -%}
         {%- endfor -%}
         {%- if ns.pending -%}{%- set p.timer = [p.timer or 1e12, deadline] | min -%}{%- endif -%}
-        {%- if candidate and rv.detections | count > 0 and not api_ok and (rv.retries | default(0)) < 3 -%}
+        {%- if rv.detections | count > 0 and not api_ok and (rv.retries | default(0)) < 3 -%}
           {%- set p.timer = [p.timer or 1e12, now_ts + 2] | min -%}
         {%- endif -%}
         {#- A review whose objects are all marked does not hold the delay of its rules. -#}
@@ -719,25 +729,8 @@ actions:
         {{ {'why': ns.rules | map(attribute='status') | list,
             'actions': p.actions, 'timer': p.timer,
             'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones),
-                           retries=0 if api_ok or not candidate else (rv.retries | default(0)) + 1,
+                           retries=0 if api_ok else (rv.retries | default(0)) + 1,
                            timer=p.timer if p.timer is not none else none)} }}
-  - repeat:
-      for_each: "{{ d.actions }}"
-      sequence:
-        - action: "{{ repeat.item.service }}"
-          data: "{{ repeat.item.data }}"
-          continue_on_error: true
-  # Wake up at the deadline, after the shortest time between updates, or to read the API again.
-  - if: "{{ d.timer is number and (rv.timer is not number or rv.timer <= now_ts or rv.timer > d.timer + 0.5) }}"
-    then:
-      - action: script.turn_on
-        target:
-          entity_id: script.frigate_smart_notifications_timer
-        data:
-          variables:
-            automation: "{{ key }}"
-            review_id: "{{ rid }}"
-            seconds: "{{ [d.timer - now_ts, 0] | max + 0.05 }}"
   # Keep the state, bounded: reviews seen within an hour (or the longest delay), at most 30.
   - variables:
       keep: >-
@@ -745,10 +738,14 @@ actions:
       reviews: >-
         {% set all = dict(store.reviews, **{rid: dict(d.review, why=d.why)}) %}
         {% set ns = namespace(d={}) %}
-        {% for k, v in all.items() | sort(attribute='1.seen', reverse=true) %}
-          {% if loop.index <= 30 and (v.seen | float(0) >= now_ts - keep or k == rid) %}
-            {% set ns.d = dict(ns.d, **{k: v}) %}
-          {% endif %}
+        {#- Over 30, reviews never notified go first: a notified one must not ring again. -#}
+        {% for notified in [true, false] %}
+          {% for k, v in all.items() | sort(attribute='1.seen', reverse=true) %}
+            {% if ((v.phones or {}) | count > 0) == notified and (v.seen | float(0) >= now_ts - keep or k == rid)
+                  and (ns.d | count < 30 or k == rid) %}
+              {% set ns.d = dict(ns.d, **{k: v}) %}
+            {% endif %}
+          {% endfor %}
         {% endfor %}
         {{ ns.d }}
       new_store: >-
@@ -761,3 +758,25 @@ actions:
   # The next queued message must read this state.
   - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == new_store.v }}"
     timeout: 5
+  # Wake up at the deadline, after the shortest time between updates, or to read the API again.
+  - if: "{{ d.timer is number and (rv.timer is not number or rv.timer <= now_ts or rv.timer > d.timer + 0.5) }}"
+    then:
+      - action: script.turn_on
+        target:
+          entity_id: script.frigate_smart_notifications_timer
+        data:
+          variables:
+            automation: "{{ key }}"
+            review_id: "{{ rid }}"
+            seconds: "{{ [d.timer - now_ts, 0] | max + 0.05 }}"
+  # One script run per send: a phone without notify action (no push) fails alone.
+  - repeat:
+      for_each: "{{ d.actions }}"
+      sequence:
+        - action: script.turn_on
+          target:
+            entity_id: script.frigate_smart_notifications_send
+          data:
+            variables:
+              service: "{{ repeat.item.service }}"
+              data: "{{ repeat.item.data }}"
