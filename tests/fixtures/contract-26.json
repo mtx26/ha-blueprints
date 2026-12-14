@@ -1,5 +1,5 @@
 {
- "version": 3,
+ "version": 4,
  "about": "Shared #26 dataset (mtx26/netvue-bridge#26, rules of #34 and #25): the same Frigate object descriptions replayed by BP1 and BP2. Frigate 0.18.4 publishes {prefix}/tracked_object_update as {\"type\": \"description\", \"id\", \"description\", \"camera\"}, without label nor sub_label: both come from GET /api/events/{id}, whose data.description (saved before the message) is the version to judge. Only the JSON booleans true and false count; field names are case-sensitive top-level JSON keys.",
  "providers": {
   "compact": "the answer serialized on one line",
@@ -253,7 +253,7 @@
   ]
  },
  "write_cases": {
-  "about": "Frigate writes: POST /api/events/{id}/sub_label with {\"subLabel\": ...}; GET returns sub_label. After a POST, confirm only once a GET shows the expected value (bounded retries).",
+  "about": "Frigate writes: POST /api/events/{id}/sub_label with {\"subLabel\": ...}; GET returns sub_label. After a POST, confirm only once a GET shows the expected value (bounded retries). Decision of the owner (14/12): a rejection overwrites any other sub label (a face name, a plate) with the mark; an acceptation removes only the mark and leaves any other sub label.",
   "rows": [
    {
     "decision": "reject",
@@ -294,19 +294,20 @@
    {
     "decision": "reject",
     "sub_label_before": "Alice",
-    "action": "none, conflict reported",
-    "after": "Alice"
+    "action": "POST {\"subLabel\": \"false_positive\"}",
+    "after": "false_positive",
+    "why": "owner's choice: the mark wins over another label"
    },
    {
     "decision": "accept",
     "sub_label_before": "Alice",
-    "action": "none, conflict reported",
+    "action": "none",
     "after": "Alice"
    },
    {
     "decision": "keep",
     "sub_label_before": "Alice",
-    "action": "none, conflict reported",
+    "action": "none",
     "after": "Alice"
    }
   ]
