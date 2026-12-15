@@ -1,4 +1,4 @@
-// Renders the BP2 form in Home Assistant's frontend (#35, #36), desktop and phone
+// Renders the BP2 and BP1 forms in Home Assistant's frontend (#35, #36), desktop and phone
 // sizes, and saves screenshots. Usage: node ui_form.mjs <ha url> <out dir>
 // Needs playwright-core (PLAYWRIGHT_CORE, default ./playwright-core) and the
 // Chromium of the mcr.microsoft.com/playwright image.
@@ -26,6 +26,8 @@ const stored = JSON.stringify({ ...tokens, hassUrl: ha, clientId, expires: Date.
 
 const browser = await chromium.launch({ executablePath: "/ms-playwright/chromium-1148/chrome-linux/chrome" });
 const report = [];
+const failures = [];
+const must = (ok, what) => { if (!ok) failures.push(what); };
 for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
   const context = await browser.newContext({ viewport, locale: "fr-FR", deviceScaleFactor: 1 });
   await context.addInitScript(t => localStorage.setItem("hassTokens", t), stored);
@@ -37,14 +39,18 @@ for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mo
   await page.screenshot({ path: `${out}/form-${name}.png`, fullPage: true });
   const seen = async labels => (await Promise.all(labels.map(async l =>
     (await page.getByText(l, { exact: true }).count()) > 0 ? l : null))).filter(Boolean);
-  report.push(`${name}: sections ${(await seen(["General settings", "Advanced settings", "Rules"])).join(", ")}`);
+  const bp2Sections = await seen(["Frigate", "Notification rules", "False alarm filter (optional)", "Advanced"]);
+  report.push(`${name}: sections ${bp2Sections.join(", ")}`);
+  must(bp2Sections.length === 4, `${name}: BP2 section missing`);
   report.push(`${name}: rules listed ${(await seen(["Main", "Delay"])).join(", ")}`);
-  report.push(`${name}: advanced collapsed ${!(await page.getByText("Longest wait before notifying (seconds)", { exact: true }).first().isVisible())}`);
+  const bp2Collapsed = !(await page.getByText("Longest wait before notifying (seconds)", { exact: true }).first().isVisible());
+  report.push(`${name}: advanced collapsed ${bp2Collapsed}`);
+  must(bp2Collapsed, `${name}: BP2 Advanced not collapsed`);
   await page.locator("ha-selector-object ha-icon-button, ha-selector-object ha-button").first().click();
   await page.waitForTimeout(2000);
   await page.screenshot({ path: `${out}/rule-${name}.png` });
-  const fields = await seen(["Cameras (empty = all of the instance)", "Review types", "Presence condition",
-    "Phones (Companion app)", "Delay between notifications (minutes)", "Critical notification"]);
+  const fields = await seen(["Cameras (empty = all)", "Notify for", "Only when",
+    "Phones (Companion app)", "Cooldown between notifications (minutes)", "Critical notification (rings in silent mode)"]);
   report.push(`${name}: rule dialog fields ${fields.length}/6 (${fields.join(", ")})`);
   if (name === "desktop") {
     // Saving an untouched rule, then a new rule: which values the form writes.
@@ -62,8 +68,24 @@ for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mo
     await page.waitForTimeout(3000);
     await page.screenshot({ path: `${out}/saved-${name}.png` });
   }
+  // BP1: only the Frigate section is open; the others are collapsed.
+  await page.goto(`${ha}/config/automation/edit/bp1`);
+  await page.getByText("Frigate instance", { exact: true }).first().waitFor({ timeout: 60000 });
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: `${out}/bp1-form-${name}.png`, fullPage: true });
+  const bp1Sections = await seen(["Frigate", "AI verdict exceptions (optional)", "Advanced"]);
+  report.push(`${name}: BP1 sections ${bp1Sections.join(", ")}`);
+  must(bp1Sections.length === 3, `${name}: BP1 section missing`);
+  const bp1Collapsed = !(await page.getByText("MQTT topic prefix", { exact: true }).first().isVisible());
+  report.push(`${name}: BP1 collapsed ${bp1Collapsed}`);
+  must(bp1Collapsed, `${name}: BP1 Advanced not collapsed`);
+  for (const section of ["AI verdict exceptions (optional)", "Advanced"]) await page.getByText(section, { exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: `${out}/bp1-form-open-${name}.png`, fullPage: true });
+  report.push(`${name}: BP1 opened, prefix shown ${await page.getByText("MQTT topic prefix", { exact: true }).first().isVisible()}`);
   await context.close();
 }
 await browser.close();
 writeFileSync(`${out}/ui.txt`, report.join("\n") + "\n");
 console.log(report.join("\n"));
+if (failures.length) { console.error(`FAILED: ${failures.join("; ")}`); process.exit(1); }

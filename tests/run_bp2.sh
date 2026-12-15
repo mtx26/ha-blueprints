@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replays the Frigate Smart Notifications (BP2) tests, isolated:
+# Replays the Frigate smart notifications (BP2) tests, isolated:
 #  1. decision table rendered by Home Assistant's template engine with a
 #     controlled clock (tests/bp2/test_decide.py, no network);
 #  2. end-to-end scenarios in a real Home Assistant with Mosquitto, a simulated

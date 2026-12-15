@@ -1,6 +1,6 @@
-# Prerequisites of the Frigate Smart Notifications blueprint, set up once,
+# Prerequisites of the Frigate smart notifications blueprint, set up once,
 # next to examples/packages/frigate_api.yaml (Frigate API access shared with
-# the object filter blueprint, which brings frigate_api_review).
+# the false alarm filter blueprint, which brings frigate_api_review).
 # Copy both files to <config>/packages/ and enable packages in configuration.yaml:
 #   homeassistant:
 #     packages: !include_dir_named packages

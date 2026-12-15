@@ -17,7 +17,8 @@ Loader.add_constructor("!input", lambda loader, node: {"!input": loader.construc
 
 blueprint = yaml.load((ROOT / "blueprints/automation/frigate_false_positive_filter.yaml").read_text(), Loader)
 meta = blueprint["blueprint"]
-inputs = set(meta["input"])
+# Sections only group inputs in the form: their keys are flattened.
+inputs = {key for name, value in meta["input"].items() for key in (value["input"] if value and "input" in value else [name])}
 used = set()
 
 

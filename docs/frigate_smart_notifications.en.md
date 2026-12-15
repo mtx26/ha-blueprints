@@ -1,10 +1,10 @@
-# Frigate Smart Notifications (BP2)
+# Frigate smart notifications (BP2)
 
 [Français](frigate_smart_notifications.fr.md) · [Tests (French)](frigate_smart_notifications-tests.md)
 
 Home Assistant blueprint that notifies Frigate reviews on phones (Companion
 app) according to repeatable rules. It works with any Frigate camera, alone or
-with the [Frigate AI object filter blueprint (BP1)](bp1.en.md). It validates
+with the [Frigate AI false alarm filter blueprint (BP1)](bp1.en.md). It validates
 no class, writes no label in Frigate and never calls an AI provider.
 Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 
@@ -24,7 +24,7 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 - Two YAML packages, once (a blueprint can create no REST command, sensor
   or script):
   - [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
-    the Frigate API access shared with the object filter blueprint (BP1),
+    the Frigate API access shared with the false alarm filter blueprint (BP1),
     whose `frigate_api_review` BP2 uses;
   - [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
     two more reads (`frigate_api_review_id`, `frigate_api_events`), the
@@ -63,44 +63,52 @@ needed; every enabled rule is evaluated.
 The tables give the form's labels, in order and without their bracketed
 hints, and each field's YAML key; this guide names fields by their key.
 
-### General settings
+Only the "Frigate" and "Notification rules" sections are open: picking the
+instance and adding a rule (name, phones) is enough. The two other sections
+are collapsed; their defaults suit a Frigate instance left as installed,
+without BP1. Sections do not change the keys: an existing automation stays
+valid unchanged. Why the MQTT prefix and the `rest_command` name are still
+needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-field)
+
+### Sections
 
 | Section | Form label | Key | Default |
 |---|---|---|---|
-| General settings | Frigate instance | `frigate_instance` | required |
-| General settings | Exclude false positives | `exclude_false_positives` | off |
-| General settings | Object filter automation (optional) | `bp1_automation` | empty; when set, the exclusion pauses while it is not `on` |
-| General settings | Quiet notification updates | `silent_updates` | on |
-| Advanced settings (collapsed) | Longest wait before notifying (seconds) | `max_wait` | 8 s |
-| Advanced settings | When the object filter blueprint does not answer | `no_confirmation` | `allow_unmarked` (allow unmarked objects); `suspend` |
-| Advanced settings | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
-| Advanced settings | Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` |
-| Advanced settings | Frigate API connection | `api_connection` | `frigate_api`, as in BP1 |
-| Advanced settings | False positive mark | `false_positive_label` | `false_positive`, BP1's mark |
-| Advanced settings | Page of the camera's reviews | `review_url` | empty: touching opens the review's preview |
+| Frigate | Frigate instance | `frigate_instance` | required |
+| Notification rules | Rules | `rules` | see below |
+| False alarm filter (optional), collapsed | Skip false alarms | `exclude_false_positives` | off |
+| False alarm filter | False alarm filter automation (optional) | `bp1_automation` | empty; when set, the exclusion pauses while it is not `on` |
+| False alarm filter | If the filter does not answer in time | `no_confirmation` | `allow_unmarked` (notify the objects not marked); `suspend` |
+| False alarm filter | Sub label of a false alarm | `false_positive_label` | `false_positive`, BP1's mark |
+| Advanced, collapsed | Reviews page | `review_url` | empty: touching opens the review's preview |
+| Advanced | Update notifications quietly | `silent_updates` | on |
+| Advanced | Longest wait before notifying (seconds) | `max_wait` | 8 s |
+| Advanced | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
+| Advanced | MQTT topic prefix | `mqtt_prefix` | `frigate` |
+| Advanced | REST commands name | `api_connection` | `frigate_api`, as in BP1 |
 
-### Rules (Rules section)
+### Rules (Notification rules section)
 
 | Form label | Key | Default |
 |---|---|---|
 | Name | `name` | required |
 | Enabled | `enabled` | on |
-| Cameras | `cameras` | empty = every camera of the instance |
-| Review types | `severities` | `[alert]` |
-| Objects | `objects` | empty = all |
-| AI priority fields | `priority_fields` | `[delivery]` |
-| Presence condition | `presence` | `always`; `any_present`, `none_present`, `all_present`, `any_absent` |
-| Presence zone | `presence_zone` | `zone.home` |
-| People | `people` | empty = every `person` entity |
-| Active days | `days` | all seven |
-| Start, End | `start_time`, `end_time` | 00:00 and 00:00 (all day) |
-| Delay between notifications (minutes) | `cooldown` | 10 min |
-| Delay shared by the rule's cameras | `shared_cooldown` | on |
-| Separate delay per object type | `cooldown_per_object` | off |
-| Wait for the AI description | `wait_for_ai` | on; turn off without AI |
-| Priority ignores the hours, presence, the delay | `priority_ignores_hours`, `_presence`, `_cooldown` | on |
-| Ring again once when the priority rises | `renotify_on_priority` | on |
 | Phones (Companion app) | `devices` | required |
+| Cameras | `cameras` | empty = every camera of the instance |
+| Notify for | `severities` | `[alert]` (Alerts); `detection` (Detections) |
+| Objects | `objects` | empty = all |
+| Days | `days` | all seven |
+| From, Until | `start_time`, `end_time` | 00:00 and 00:00 (all day) |
+| Only when | `presence` | `always`; `any_present`, `none_present`, `all_present`, `any_absent` |
+| Zone | `presence_zone` | `zone.home` |
+| People | `people` | empty = every `person` entity |
+| Cooldown between notifications (minutes) | `cooldown` | 10 min |
+| One cooldown for all the rule's cameras | `shared_cooldown` | on |
+| Separate cooldown per object type | `cooldown_per_object` | off |
+| Wait for the AI description | `wait_for_ai` | on; turn off without AI |
+| Priority when the AI answers true for | `priority_fields` | `[delivery]` |
+| Priority skips the days and hours, the presence check, the cooldown | `priority_ignores_hours`, `_presence`, `_cooldown` | on |
+| Ring again once when the priority rises | `renotify_on_priority` | on |
 | Critical notification | `critical` | `never`; `priority`, `always` |
 | Show an image, Show the AI description | `show_image`, `show_description` | on |
 | Touching the notification opens | `tap_action` | `review`; `live`, `none` |
@@ -144,7 +152,7 @@ prioritizes nothing.
 **Text shown**: the JSON's `description` sentence, or a plain sentence. Never
 raw JSON: invalid or fenced JSON keeps the classic alert text (the objects).
 
-**Filters**: hours, presence, delay between notifications; a priority skips
+**Filters**: hours, presence, cooldown between notifications; a priority skips
 them according to `priority_ignores_hours`, `_presence` and `_cooldown`. The critical sound bypasses no filter.
 
 **Per phone**: the highest level among the allowed rules; the content of the
@@ -195,7 +203,7 @@ timeout in Home Assistant 2026.12.2).
 
 | Question | Default | Other options |
 |---|---|---|
-| Start of the delay between notifications | The rule's first effective send for a review; neither updates nor later detections extend it; a withdrawn review (all marked) does not count | Last detection |
+| Start of the cooldown between notifications | The rule's first effective send for a review; neither updates nor later detections extend it; a withdrawn review (all marked) does not count | Last detection |
 | Two rules at the same level | Content of the first rule of the form's list; critical sound if an allowed rule asks for it | Merge the contents |
 | Second priority rise | One priority ring per review and phone; then quiet updates. `renotify_on_priority` off: no second ring | Ring at each rise |
 | Days and midnight | The day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00) | Current calendar day |

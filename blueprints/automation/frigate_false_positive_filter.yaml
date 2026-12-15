@@ -1,80 +1,102 @@
 blueprint:
-  name: Frigate AI object filter (BP1)
+  name: Frigate AI false alarm filter (BP1)
   author: mtx26
   description: >-
-    Marks or unmarks each Frigate object from the JSON verdict saved by
-    Frigate's AI, checks the sub label, then publishes
-    `{prefix}/blueprints/objects/evaluated`. Sends no notification.
-    Requires the Frigate integration, MQTT and the three `rest_command` of
-    `examples/packages/frigate_api.yaml`. Guide:
+    Uses the JSON answer of Frigate's AI to mark each false alarm in Frigate
+    (sub label `false_positive`), and to remove the mark when the AI changes
+    its mind. Sends no notification. Pick your Frigate instance and save: the
+    other settings are optional. Needs MQTT on Frigate's broker and the
+    `examples/packages/frigate_api.yaml` package. Guide:
     https://github.com/mtx26/ha-blueprints/blob/main/docs/bp1.en.md
   domain: automation
   source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_false_positive_filter.yaml
   homeassistant:
     min_version: "2025.4.0"
   input:
-    frigate_instance:
-      name: Frigate instance
+    frigate:
+      name: Frigate
+      icon: mdi:cctv
+      input:
+        frigate_instance:
+          name: Frigate instance
+          description: >-
+            The Frigate server to filter. May stay empty if you pick cameras
+            below: it is then the one they belong to.
+          default: ""
+          selector:
+            config_entry:
+              integration: frigate
+        cameras:
+          name: Cameras (optional)
+          description: Leave empty to filter every camera of this Frigate, including new ones.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                integration: frigate
+                domain: camera
+    what_to_filter:
+      name: AI verdict exceptions (optional)
+      icon: mdi:filter-outline
       description: >-
-        Frigate integration entry. Required when no camera is chosen;
-        otherwise derived from the cameras, which must all belong to it.
-      default: ""
-      selector:
-        config_entry:
-          integration: frigate
-    cameras:
-      name: Frigate cameras
-      description: Empty = every camera of the chosen instance.
-      default: []
-      selector:
-        entity:
-          multiple: true
-          filter:
-            integration: frigate
-            domain: camera
-    api_connection:
-      name: Frigate API connection
-      description: >-
-        Prefix of this instance's three `rest_command`:
-        `<prefix>_event`, `<prefix>_review` and `<prefix>_sub_label`.
-        Lowercase letters, digits and `_` only.
-      default: frigate_api
-      selector:
-        text:
-    mqtt_prefix:
-      name: Frigate MQTT topic prefix
-      description: "`mqtt.topic_prefix` of this instance."
-      default: frigate
-      selector:
-        text:
-    false_positive_label:
-      name: False positive mark
-      description: >-
-        Sub label to set. At most 100 characters, not a number, no leading or
-        trailing space. Use the same value in the notification blueprint (BP2).
-      default: false_positive
-      selector:
-        text:
-    priority_accept_fields:
-      name: Priority accept keys
-      description: JSON keys; any one set to `true` accepts the object.
-      default: []
-      selector:
-        text:
-          multiple: true
-    priority_reject_fields:
-      name: Priority reject keys
-      description: JSON keys; any one set to `true` rejects the object, unless a priority accept key applies.
-      default: []
-      selector:
-        text:
-          multiple: true
-    debug:
-      name: Decision log
-      description: Logs the reason for each decision (without the AI description).
-      default: false
-      selector:
-        boolean:
+        By default, an object is marked when the AI answers `false` for its
+        label (for example `"person": false`) and unmarked when it answers
+        `true`. These keys override that answer.
+      collapsed: true
+      input:
+        priority_accept_fields:
+          name: Never mark when one of these keys is true
+          description: JSON keys of the AI answer, for example `delivery`. Checked first; also removes an existing mark.
+          default: []
+          selector:
+            text:
+              multiple: true
+        priority_reject_fields:
+          name: Always mark when one of these keys is true
+          description: JSON keys of the AI answer, for example `reflection`.
+          default: []
+          selector:
+            text:
+              multiple: true
+    advanced:
+      name: Advanced
+      icon: mdi:tune
+      description: The defaults work with a single Frigate left as installed.
+      collapsed: true
+      input:
+        mqtt_prefix:
+          name: MQTT topic prefix
+          description: >-
+            Change only if you set `mqtt.topic_prefix` in Frigate's
+            configuration. Home Assistant cannot read it from the integration.
+          default: frigate
+          selector:
+            text:
+        api_connection:
+          name: REST commands name
+          description: >-
+            Change only for a second Frigate: the name you gave its copy of the
+            `frigate_api` package (`<name>_event`, `<name>_review`,
+            `<name>_sub_label`). Lowercase letters, digits and `_`.
+          default: frigate_api
+          selector:
+            text:
+        false_positive_label:
+          name: Sub label of a false alarm
+          description: >-
+            Change only to use another word in Frigate (at most 100 characters,
+            not a number, no space at either end). Type the same value in the
+            notification blueprint.
+          default: false_positive
+          selector:
+            text:
+        debug:
+          name: Log each decision
+          description: For troubleshooting. One `info` log line per decision, without the AI text.
+          default: false
+          selector:
+            boolean:
 
 # Runs are serialised. Each re-reads Frigate and confirms only a state it has read back
 # (see the verification loop for writes still in flight).
