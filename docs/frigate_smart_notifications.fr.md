@@ -81,7 +81,7 @@ champ ; le guide désigne les champs par leur clé.
 | Advanced settings | Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` |
 | Advanced settings | Frigate API connection | `api_connection` | `frigate_api`, comme dans BP1 |
 | Advanced settings | False positive mark | `false_positive_label` | `false_positive`, la marque de BP1 |
-| Advanced settings | Page of the camera's reviews | `review_url` | vide : pas de bouton Video |
+| Advanced settings | Page of the camera's reviews | `review_url` | vide : le toucher ouvre l'aperçu de la revue |
 
 ### Règles (section Rules)
 
@@ -169,10 +169,13 @@ après l'enregistrement de l'état, par le script d'envoi décrit plus bas.
 | Tous les objets pertinents marqués | Retrait (exclusion active, aucune autre règle ne la garde) |
 | Marque retirée ensuite | Nouvel examen, nouvel envoi |
 
-**Clic et boutons** : le clic ouvre l'aperçu de la revue exacte, servi par
-l'intégration Frigate de HA. Les boutons s'appellent « Live » et « Video »,
-en anglais sur le téléphone. Le bouton « Video » n'existe que si `review_url`
-est renseigné ; ce champ accepte `{camera}`, `{review_id}` et `{client_id}`.
+**Toucher et boutons** : toucher la notification ouvre la page `review_url`
+dans l'application quand elle est renseignée ; sinon, l'aperçu animé de la
+revue exacte, servi par l'intégration Frigate de HA, que l'application passe
+au navigateur (Safari sur iPhone, essai réel du 15/12). Les boutons
+s'appellent « Live » et « Video », en anglais sur le téléphone. Le bouton
+« Video » n'existe que si `review_url` est renseigné et que le toucher ouvre
+autre chose (`tap_action` à `live` ou `none`) ; ce champ accepte `{camera}`, `{review_id}` et `{client_id}`.
 Avec Advanced Camera Card, sans modifier la carte :
 
 ```text
@@ -232,8 +235,9 @@ Home Assistant 2026.12.2).
   jour différée en cours est abandonnée. L'état conservé évite seulement de
   sonner deux fois ; le message suivant de la revue (mise à jour, fin) la
   traite à nouveau.
-- Android et iOS réels non testés : remplacement, retrait, son critique,
-  ouverture de l'aperçu, de la page `review_url` et `entity_id:` sont à vérifier sur les appareils.
+- iOS réel (15/12) : une notification de test ouvre la page `review_url` dans
+  l'application et l'aperçu dans Safari. Restent à vérifier sur les appareils,
+  Android compris : remplacement, retrait, son critique et `entity_id:`.
 - Android, à vérifier : après un balayage de la notification, une
   actualisation silencieuse (`alert_once`) recrée une notification qui peut
   sonner. Hypothèse non testée ; désactiver `silent_updates` l'évite.

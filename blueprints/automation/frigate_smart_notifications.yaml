@@ -113,11 +113,12 @@ blueprint:
         review_url:
           name: Page of the camera's reviews
           description: >-
-            Opened by the Video button, a relative path opened in the app. With
+            Opened by touching the notification (or by the Video button when touching
+            opens the live view), a relative path opened in the app. With
             Advanced Camera Card (camera id = Frigate camera name):
             /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
             opens the camera's latest review, not always the notified one.
-            Empty: no Video button. Placeholders {camera}, {review_id},
+            Empty: touching opens the review's preview, no Video button. Placeholders {camera}, {review_id},
             {client_id}.
           default: ""
           selector:
@@ -313,7 +314,7 @@ blueprint:
                   selector:
                     select:
                       options:
-                        - {label: The review, value: review}
+                        - {label: "The camera's reviews in the app (without a reviews page: the review's preview)", value: review}
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
@@ -699,10 +700,11 @@ actions:
             {%- set message = fill.m or text or objs or cam -%}
             {%- set preview = '/api/frigate/' ~ client_id ~ '/notifications/' ~ rid ~ '/review_preview.gif' -%}
             {%- set live = 'entity_id:' ~ cams[cam] -%}
-            {%- set tap = {'review': preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
             {#- The reviews page the user set, never an object's clip; HA's /vod/ needs a login. -#}
             {%- set video = review_url | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
-            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and r.get('video_button', true) else [])
+            {#- A relative page opens in the app; the preview GIF opens in the browser, so it is only the fallback. -#}
+            {%- set tap = {'review': video or preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
+            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and video != tap and r.get('video_button', true) else [])
                               + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
             {%- set data = {'tag': tag, 'group': 'frigate-' ~ cam} -%}
             {%- if r.get('show_image', true) and cr.image -%}
