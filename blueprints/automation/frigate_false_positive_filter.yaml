@@ -1,5 +1,5 @@
 blueprint:
-  name: Frigate AI false alarm filter (BP1)
+  name: Frigate – AI false alarm filter
   author: mtx26
   description: >-
     Uses the JSON answer of Frigate's AI to mark each false alarm in Frigate
