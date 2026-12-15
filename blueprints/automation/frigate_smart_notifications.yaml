@@ -1,140 +1,42 @@
 blueprint:
-  name: Frigate Smart Notifications
+  name: Frigate smart notifications (BP2)
   author: mtx26
   homeassistant:
     min_version: "2026.12.0"
   source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_smart_notifications.yaml
   description: >-
-    One notification per Frigate review and phone, decided by repeatable rules
-    (cameras, review types, objects, presence, hours, delay between
-    notifications, priorities read in the AI description). Updates it quietly,
-    rings again once when its priority rises, withdraws it when every object
-    is marked as a false positive (optional, with the Frigate AI object filter
-    blueprint). Requires the packages
-    `examples/packages/frigate_api.yaml` (Frigate API, shared with the object
-    filter blueprint) and `examples/packages/frigate_smart_notifications.yaml`
-    (state kept across restarts, timer). Guide:
+    One notification per Frigate review and phone, following your rules
+    (cameras, alerts or detections, objects, presence, hours, cooldown,
+    priorities read in the AI answer). Updates it quietly, rings again once
+    when its priority rises and, with the Frigate AI false alarm filter
+    blueprint, withdraws it when every object is a false alarm. Pick your
+    Frigate instance and add a rule: the other settings are optional. Needs
+    the `examples/packages/frigate_api.yaml` and
+    `examples/packages/frigate_smart_notifications.yaml` packages. Guide:
     https://github.com/mtx26/ha-blueprints/blob/main/docs/frigate_smart_notifications.en.md
   domain: automation
   input:
     general:
-      name: General settings
-      icon: mdi:cog
+      name: Frigate
+      icon: mdi:cctv
       input:
         frigate_instance:
           name: Frigate instance
-          description: The Frigate entry of Home Assistant whose reviews this automation notifies.
+          description: The Frigate server whose reviews this automation notifies.
           selector:
             config_entry:
               integration: frigate
-        exclude_false_positives:
-          name: Exclude false positives
-          description: >-
-            Skip the objects carrying the false positive mark of the Frigate AI
-            object filter blueprint, wait for its confirmation, and withdraw a
-            notification whose objects all become marked. Turn it on only when
-            that blueprint marks this instance's cameras: Home Assistant cannot
-            detect it.
-          default: false
-          selector:
-            boolean: {}
-        bp1_automation:
-          name: Object filter automation (optional)
-          description: >-
-            The automation of the Frigate AI object filter blueprint. While it
-            is off or unavailable, the exclusion pauses: marks it no longer
-            maintains are ignored and nothing waits for it.
-          default: ""
-          selector:
-            entity:
-              filter:
-                domain: automation
-        silent_updates:
-          name: Quiet notification updates
-          description: Update a notification already shown, without sound, when its text or image changes.
-          default: true
-          selector:
-            boolean: {}
-    advanced:
-      name: Advanced settings
-      icon: mdi:tune
-      collapsed: true
-      input:
-        max_wait:
-          name: Longest wait before notifying (seconds)
-          description: >-
-            Shared limit for waiting for the AI description and for the false
-            positive confirmation, counted once per review.
-          default: 8
-          selector:
-            number:
-              min: 0
-              max: 60
-              unit_of_measurement: s
-        no_confirmation:
-          name: When the object filter blueprint does not answer
-          description: Only with false positive exclusion, once the wait runs out.
-          default: allow_unmarked
-          selector:
-            select:
-              options:
-                - label: Allow the objects without the mark
-                  value: allow_unmarked
-                - label: Hold the notification until it answers
-                  value: suspend
-        min_update_interval:
-          name: Shortest time between two updates (seconds)
-          default: 2
-          selector:
-            number:
-              min: 0
-              max: 60
-              unit_of_measurement: s
-        mqtt_prefix:
-          name: Frigate MQTT topic prefix
-          description: "`mqtt.topic_prefix` of this Frigate instance (`frigate` unless changed)."
-          default: frigate
-          selector:
-            text: {}
-        api_connection:
-          name: Frigate API connection
-          description: >-
-            Prefix of this instance's rest_command, shared with the object
-            filter blueprint: <prefix>_review, <prefix>_review_id, <prefix>_events.
-          default: frigate_api
-          selector:
-            text: {}
-        false_positive_label:
-          name: False positive mark
-          description: Sub label written by the object filter blueprint; the same value in both.
-          default: false_positive
-          selector:
-            text: {}
-        review_url:
-          name: Page of the camera's reviews
-          description: >-
-            Opened by touching the notification (or by the Video button when touching
-            opens the live view), a relative path opened in the app. With
-            Advanced Camera Card (camera id = Frigate camera name):
-            /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
-            opens the camera's latest review, not always the notified one.
-            Empty: touching opens the review's preview, no Video button. Placeholders {camera}, {review_id},
-            {client_id}.
-          default: ""
-          selector:
-            text: {}
     rules_section:
-      name: Rules
+      name: Notification rules
       icon: mdi:format-list-checks
       input:
         rules:
           name: Rules
           description: >-
-            Every enabled rule is evaluated; a phone gets the highest level any
-            rule allows, with the content of the first such rule in this list.
-            Empty lists mean all (cameras of the instance, objects, residents).
-            "Ring again once when the priority rises": a single second ring per
-            review and phone; off, a rise only updates the notification quietly.
+            Add one rule per kind of notification. Every enabled rule is
+            checked; a phone gets the strongest notification any rule allows,
+            with the texts of the first such rule in this list. Empty lists
+            mean all (cameras, objects, people).
           selector:
             object:
               multiple: true
@@ -150,8 +52,16 @@ blueprint:
                   default: true
                   selector:
                     boolean: {}
+                devices:
+                  label: Phones (Companion app)
+                  required: true
+                  selector:
+                    device:
+                      multiple: true
+                      filter:
+                        integration: mobile_app
                 cameras:
-                  label: Cameras (empty = all of the instance)
+                  label: Cameras (empty = all)
                   selector:
                     entity:
                       multiple: true
@@ -159,7 +69,7 @@ blueprint:
                         integration: frigate
                         domain: camera
                 severities:
-                  label: Review types
+                  label: Notify for
                   default: [alert]
                   selector:
                     select:
@@ -176,16 +86,32 @@ blueprint:
                       multiple: true
                       custom_value: true
                       options: [person, car, dog, cat, bicycle, motorcycle, bird, package]
-                priority_fields:
-                  label: AI priority fields (JSON keys set to true)
-                  default: [delivery]
+                days:
+                  label: Days (the day the time range starts)
+                  default: [mon, tue, wed, thu, fri, sat, sun]
                   selector:
                     select:
                       multiple: true
-                      custom_value: true
-                      options: [delivery, emergency]
+                      options:
+                        - {label: Monday, value: mon}
+                        - {label: Tuesday, value: tue}
+                        - {label: Wednesday, value: wed}
+                        - {label: Thursday, value: thu}
+                        - {label: Friday, value: fri}
+                        - {label: Saturday, value: sat}
+                        - {label: Sunday, value: sun}
+                start_time:
+                  label: From (same as Until = all day)
+                  default: "00:00:00"
+                  selector:
+                    time: {}
+                end_time:
+                  label: Until
+                  default: "00:00:00"
+                  selector:
+                    time: {}
                 presence:
-                  label: Presence condition
+                  label: Only when
                   default: always
                   selector:
                     select:
@@ -201,7 +127,7 @@ blueprint:
                         - label: At least one person away
                           value: any_absent
                 presence_zone:
-                  label: Presence zone
+                  label: Zone
                   default: zone.home
                   selector:
                     entity:
@@ -214,32 +140,8 @@ blueprint:
                       multiple: true
                       filter:
                         domain: person
-                days:
-                  label: Active days (of the start of the hours)
-                  default: [mon, tue, wed, thu, fri, sat, sun]
-                  selector:
-                    select:
-                      multiple: true
-                      options:
-                        - {label: Monday, value: mon}
-                        - {label: Tuesday, value: tue}
-                        - {label: Wednesday, value: wed}
-                        - {label: Thursday, value: thu}
-                        - {label: Friday, value: fri}
-                        - {label: Saturday, value: sat}
-                        - {label: Sunday, value: sun}
-                start_time:
-                  label: Start (same as end = all day)
-                  default: "00:00:00"
-                  selector:
-                    time: {}
-                end_time:
-                  label: End
-                  default: "00:00:00"
-                  selector:
-                    time: {}
                 cooldown:
-                  label: Delay between notifications (minutes)
+                  label: Cooldown between notifications (minutes)
                   default: 10
                   selector:
                     number:
@@ -247,32 +149,40 @@ blueprint:
                       max: 1440
                       unit_of_measurement: min
                 shared_cooldown:
-                  label: Delay shared by the rule's cameras
+                  label: One cooldown for all the rule's cameras
                   default: true
                   selector:
                     boolean: {}
                 cooldown_per_object:
-                  label: Separate delay per object type
+                  label: Separate cooldown per object type
                   default: false
                   selector:
                     boolean: {}
                 wait_for_ai:
-                  label: Wait for the AI description
+                  label: Wait for the AI description (turn off without AI)
                   default: true
                   selector:
                     boolean: {}
+                priority_fields:
+                  label: Priority when the AI answers true for
+                  default: [delivery]
+                  selector:
+                    select:
+                      multiple: true
+                      custom_value: true
+                      options: [delivery, emergency]
                 priority_ignores_hours:
-                  label: Priority ignores the hours
+                  label: Priority skips the days and hours
                   default: true
                   selector:
                     boolean: {}
                 priority_ignores_presence:
-                  label: Priority ignores presence
+                  label: Priority skips the presence check
                   default: true
                   selector:
                     boolean: {}
                 priority_ignores_cooldown:
-                  label: Priority ignores the delay
+                  label: Priority skips the cooldown
                   default: true
                   selector:
                     boolean: {}
@@ -281,16 +191,8 @@ blueprint:
                   default: true
                   selector:
                     boolean: {}
-                devices:
-                  label: Phones (Companion app)
-                  required: true
-                  selector:
-                    device:
-                      multiple: true
-                      filter:
-                        integration: mobile_app
                 critical:
-                  label: Critical notification
+                  label: Critical notification (rings in silent mode)
                   default: never
                   selector:
                     select:
@@ -314,11 +216,11 @@ blueprint:
                   selector:
                     select:
                       options:
-                        - {label: "The camera's reviews in the app (without a reviews page: the review's preview)", value: review}
+                        - {label: "The reviews page (see Advanced), else the review's preview", value: review}
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
-                  label: "Video button (needs the reviews page, e.g. /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review)"
+                  label: Video button (needs the reviews page, see Advanced)
                   default: true
                   selector:
                     boolean: {}
@@ -328,17 +230,119 @@ blueprint:
                   selector:
                     boolean: {}
                 title:
-                  label: Title (placeholders {camera} {objects} {description} {level})
+                  label: Title (empty = automatic; {camera} {objects} {description} {level})
                   selector:
                     text: {}
                 message:
-                  label: Message (same placeholders)
+                  label: Message (empty = automatic; same placeholders)
                   selector:
                     text: {}
                 sound:
                   label: Sound (iOS sound name, empty = default)
                   selector:
                     text: {}
+    false_alarms:
+      name: False alarm filter (optional)
+      icon: mdi:shield-check-outline
+      description: >-
+        Only if the Frigate AI false alarm filter blueprint (BP1) marks this
+        instance's cameras.
+      collapsed: true
+      input:
+        exclude_false_positives:
+          name: Skip false alarms
+          description: >-
+            Ignore objects marked as false alarms, wait for the filter's verdict,
+            and withdraw a notification whose objects all become marked. Home
+            Assistant cannot detect the filter: turn this on yourself.
+          default: false
+          selector:
+            boolean: {}
+        bp1_automation:
+          name: False alarm filter automation (optional)
+          description: >-
+            While this automation is off or unavailable, skipping pauses: its
+            marks are ignored and nothing waits for it.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: automation
+        no_confirmation:
+          name: If the filter does not answer in time
+          default: allow_unmarked
+          selector:
+            select:
+              options:
+                - label: Notify the objects not marked
+                  value: allow_unmarked
+                - label: Hold the notification until it answers
+                  value: suspend
+        false_positive_label:
+          name: Sub label of a false alarm
+          description: Change only if you changed it in the filter blueprint; the same value in both.
+          default: false_positive
+          selector:
+            text: {}
+    advanced:
+      name: Advanced
+      icon: mdi:tune
+      description: The defaults work with a single Frigate left as installed.
+      collapsed: true
+      input:
+        review_url:
+          name: Reviews page (optional)
+          description: >-
+            App page opened by touching the notification or its Video button.
+            Empty: touching opens the review's preview, and there is no Video
+            button. With Advanced Camera Card (camera id = Frigate camera name):
+            /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
+            opens the camera's latest review, not always the notified one.
+            Placeholders {camera}, {review_id}, {client_id}.
+          default: ""
+          selector:
+            text: {}
+        silent_updates:
+          name: Update notifications quietly
+          description: Update a notification already shown, without sound, when its text or image changes.
+          default: true
+          selector:
+            boolean: {}
+        max_wait:
+          name: Longest wait before notifying (seconds)
+          description: >-
+            For the AI description and the false alarm filter's verdict,
+            counted once per review.
+          default: 8
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+        min_update_interval:
+          name: Shortest time between two updates (seconds)
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 60
+              unit_of_measurement: s
+        mqtt_prefix:
+          name: MQTT topic prefix
+          description: >-
+            Change only if you set `mqtt.topic_prefix` in Frigate's
+            configuration. Home Assistant cannot read it from the integration.
+          default: frigate
+          selector:
+            text: {}
+        api_connection:
+          name: REST commands name
+          description: >-
+            Change only for a second Frigate: the name you gave its copy of the
+            packages (`<name>_review`, `<name>_review_id`, `<name>_events`).
+          default: frigate_api
+          selector:
+            text: {}
 
 mode: queued
 max: 100

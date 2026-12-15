@@ -20,7 +20,7 @@ Sortie : `mqtt-trace.txt`, la trace du broker de test (heure UTC, QoS, retain te
 - `ha/custom_components/bp1_test/` : fixture de test, à ne jamais installer ailleurs. Elle crée les entrées MQTT et Frigate. Elle simule deux API Frigate 0.18.4 (`127.0.0.1:5000`, préfixe `frigate`, caméras `front`, `garden`, `yard` ; `127.0.0.1:5001`, préfixe `frigate2`, caméras homonymes `front`, `garden`) et expose une API de pilotage (`127.0.0.1:5099`). Les réponses suivent les sources de Frigate 0.18.4 et les captures de `fixtures/frigate-0.18.4/`. Cela vaut pour les codes, le corps `subLabel`, le POST asynchrone et le cache nginx de 5 s contourné par `X-Cache-Bypass`. Des réglages injectent les pannes : POST refusé, écriture visible après n lectures, erreur de lecture, revue absente ou en erreur, description remplacée pendant la vérification.
 - `scenarios.py` : pilote exécuté dans le conteneur Home Assistant. Il publie les messages `tracked_object_update` et vérifie pour chaque cas les lectures, les POST, la sous-étiquette finale et les confirmations. À chaque confirmation, il relit Frigate comme le ferait BP2 : une confirmation qui précéderait l'état est une erreur. Chaque confirmation doit partir au plus 5 s après la publication de la description, sous l'attente de 8 s de BP2, sauf le cas du POST sans réponse (délai de 10 s du `rest_command`). Le pilote s'abonne à `#` en MQTT 5 (retain tel que publié) et écrit la trace du broker.
 - `fixtures/contract-26.json` : jeu de réponses synthétiques de [#26](https://github.com/mtx26/netvue-bridge/issues/26), copié à l'identique ; BP2 rejoue le même fichier. Le contrat est décrit dans [la réponse JSON attendue](../docs/bp1.fr.md#réponse-json-attendue).
-- `check_static.py` : contrôles sans Docker, lancés par la CI (entrées du blueprint, mode `queued`, JSON, paquet d'exemple).
+- `check_static.py` : contrôles sans Docker, lancés par la CI (entrées du blueprint, sections comprises, mode `queued`, JSON, paquet d'exemple).
 
 ## Couverture
 
@@ -55,11 +55,11 @@ Home Assistant 2026.12.2, intégration Frigate 5.16.0, Frigate 0.18.4.
 | BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | S20 (BP2) | Marque saisie à la main dans BP1 et BP2 |
 | Marque configurée partagée avec BP2 | Même valeur saisie dans `false_positive_label` des deux blueprints ; BP2 n'exclut que sa marque | `scope` (BP1 écrit `faux_positif`), S27 (BP2 exclut `faux_positif`, l'automatisation réglée sur `false_positive` ne l'exclut pas) | — |
 | Persistance des exécutions en file | Aucune : arrêter l'automatisation vide la file ; un redémarrage fait de même (non rejoué) | Groupe `reload` | Aucune reprise (choix de la v1) |
-| Rendu du formulaire de BP1 dans l'interface | Non testé (celui de BP2 l'est par `tests/bp2/ui_form.sh`) | — | — |
+| Rendu des formulaires de BP1 et BP2 dans l'interface | Sections affichées, sections repliées fermées puis ouvertes, sur bureau et téléphone | `tests/bp2/ui_form.sh` | — |
 
 ## Non couvert
 
-- Import de BP1 et rendu de son formulaire par l'interface de Home Assistant.
+- Import de BP1 par l'interface de Home Assistant (le blueprint est copié dans la configuration de test).
 - Parcours couplé avec le vrai BP1 dans le même Home Assistant que BP2 : BP2 simule BP1 par ses messages et ses marques.
 - Vraies réponses d'IA : modèle local contre fournisseur distant. Les réponses sont synthétiques (#26).
 - Revue réelle : Frigate ne crée pas de revue pour un événement manuel. La recherche de revue est testée sur le simulateur et sur le 404 réel.

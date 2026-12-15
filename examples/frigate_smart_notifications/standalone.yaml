@@ -1,4 +1,4 @@
-# Frigate Smart Notifications, standalone (without the object filter blueprint).
+# Frigate smart notifications, standalone (without the false alarm filter blueprint).
 # Fictitious ids: Home Assistant fills them in when you choose in the form.
 alias: Frigate - Notifications
 use_blueprint:

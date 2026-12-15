@@ -1,11 +1,11 @@
-# Frigate Smart Notifications (BP2)
+# Frigate smart notifications (BP2)
 
 [English](frigate_smart_notifications.en.md) · [Tests](frigate_smart_notifications-tests.md)
 
 Blueprint Home Assistant qui notifie les revues Frigate sur les téléphones
 (application Companion) selon des règles répétables. Il fonctionne avec toute
 caméra Frigate, seul ou avec le blueprint de filtrage IA des faux positifs
-([BP1, « Frigate AI object filter »](bp1.fr.md)). Il ne valide aucune classe,
+([BP1, « Frigate AI false alarm filter »](bp1.fr.md)). Il ne valide aucune classe,
 n'écrit aucune étiquette dans Frigate et n'appelle jamais de fournisseur IA.
 Suivi : [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 
@@ -67,44 +67,53 @@ Le formulaire est en anglais. Les tableaux donnent ses libellés, dans
 l'ordre et sans leur précision entre parenthèses, et la clé YAML de chaque
 champ ; le guide désigne les champs par leur clé.
 
-### Réglages généraux
+Seules les sections « Frigate » et « Notification rules » sont ouvertes :
+choisir l'instance et ajouter une règle (nom, téléphones) suffit. Les deux
+autres sections sont repliées ; leurs valeurs par défaut conviennent à une
+instance Frigate laissée telle qu'installée, sans BP1. Les sections ne
+changent pas les clés : une automatisation existante reste valide sans
+modification. Pourquoi le préfixe MQTT et le nom des `rest_command` restent
+nécessaires : [Pourquoi pas un seul champ Frigate ?](bp1.fr.md#pourquoi-pas-un-seul-champ-frigate-)
+
+### Sections
 
 | Section | Libellé du formulaire | Clé | Défaut |
 |---|---|---|---|
-| General settings | Frigate instance | `frigate_instance` | obligatoire |
-| General settings | Exclude false positives | `exclude_false_positives` | non |
-| General settings | Object filter automation (optional) | `bp1_automation` | vide ; si renseignée, l'exclusion est suspendue tant qu'elle n'est pas `on` |
-| General settings | Quiet notification updates | `silent_updates` | oui |
-| Advanced settings (repliée) | Longest wait before notifying (seconds) | `max_wait` | 8 s |
-| Advanced settings | When the object filter blueprint does not answer | `no_confirmation` | `allow_unmarked` (autoriser les objets non marqués) ; `suspend` |
-| Advanced settings | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
-| Advanced settings | Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` |
-| Advanced settings | Frigate API connection | `api_connection` | `frigate_api`, comme dans BP1 |
-| Advanced settings | False positive mark | `false_positive_label` | `false_positive`, la marque de BP1 |
-| Advanced settings | Page of the camera's reviews | `review_url` | vide : le toucher ouvre l'aperçu de la revue |
+| Frigate | Frigate instance | `frigate_instance` | obligatoire |
+| Notification rules | Rules | `rules` | voir ci-dessous |
+| False alarm filter (optional), repliée | Skip false alarms | `exclude_false_positives` | non |
+| False alarm filter | False alarm filter automation (optional) | `bp1_automation` | vide ; si renseignée, l'exclusion est suspendue tant qu'elle n'est pas `on` |
+| False alarm filter | If the filter does not answer in time | `no_confirmation` | `allow_unmarked` (notifier les objets non marqués) ; `suspend` |
+| False alarm filter | Sub label of a false alarm | `false_positive_label` | `false_positive`, la marque de BP1 |
+| Advanced, repliée | Reviews page | `review_url` | vide : le toucher ouvre l'aperçu de la revue |
+| Advanced | Update notifications quietly | `silent_updates` | oui |
+| Advanced | Longest wait before notifying (seconds) | `max_wait` | 8 s |
+| Advanced | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
+| Advanced | MQTT topic prefix | `mqtt_prefix` | `frigate` |
+| Advanced | REST commands name | `api_connection` | `frigate_api`, comme dans BP1 |
 
-### Règles (section Rules)
+### Règles (section Notification rules)
 
 | Libellé du formulaire | Clé | Défaut |
 |---|---|---|
 | Name | `name` | obligatoire |
 | Enabled | `enabled` | oui |
-| Cameras | `cameras` | vide = toutes les caméras de l'instance |
-| Review types | `severities` | `[alert]` |
-| Objects | `objects` | vide = tous |
-| AI priority fields | `priority_fields` | `[delivery]` |
-| Presence condition | `presence` | `always` ; `any_present`, `none_present`, `all_present`, `any_absent` |
-| Presence zone | `presence_zone` | `zone.home` |
-| People | `people` | vide = toutes les entités `person` |
-| Active days | `days` | les sept jours |
-| Start, End | `start_time`, `end_time` | 00:00 et 00:00 (journée complète) |
-| Delay between notifications (minutes) | `cooldown` | 10 min |
-| Delay shared by the rule's cameras | `shared_cooldown` | oui |
-| Separate delay per object type | `cooldown_per_object` | non |
-| Wait for the AI description | `wait_for_ai` | oui ; à désactiver sans IA |
-| Priority ignores the hours, presence, the delay | `priority_ignores_hours`, `_presence`, `_cooldown` | oui |
-| Ring again once when the priority rises | `renotify_on_priority` | oui |
 | Phones (Companion app) | `devices` | obligatoire |
+| Cameras | `cameras` | vide = toutes les caméras de l'instance |
+| Notify for | `severities` | `[alert]` (Alerts) ; `detection` (Detections) |
+| Objects | `objects` | vide = tous |
+| Days | `days` | les sept jours |
+| From, Until | `start_time`, `end_time` | 00:00 et 00:00 (journée complète) |
+| Only when | `presence` | `always` ; `any_present`, `none_present`, `all_present`, `any_absent` |
+| Zone | `presence_zone` | `zone.home` |
+| People | `people` | vide = toutes les entités `person` |
+| Cooldown between notifications (minutes) | `cooldown` | 10 min |
+| One cooldown for all the rule's cameras | `shared_cooldown` | oui |
+| Separate cooldown per object type | `cooldown_per_object` | non |
+| Wait for the AI description | `wait_for_ai` | oui ; à désactiver sans IA |
+| Priority when the AI answers true for | `priority_fields` | `[delivery]` |
+| Priority skips the days and hours, the presence check, the cooldown | `priority_ignores_hours`, `_presence`, `_cooldown` | oui |
+| Ring again once when the priority rises | `renotify_on_priority` | oui |
 | Critical notification | `critical` | `never` ; `priority`, `always` |
 | Show an image, Show the AI description | `show_image`, `show_description` | oui |
 | Touching the notification opens | `tap_action` | `review` ; `live`, `none` |

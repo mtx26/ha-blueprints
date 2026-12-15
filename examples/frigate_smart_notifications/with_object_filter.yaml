@@ -1,5 +1,5 @@
 # Frigate Smart Notifications with the false positive exclusion: the Frigate AI
-# object filter blueprint marks the objects of the same cameras. Fictitious ids.
+# false alarm filter blueprint marks the objects of the same cameras. Fictitious ids.
 alias: Frigate - Notifications (filtered)
 use_blueprint:
   path: mtx26/frigate_smart_notifications.yaml

@@ -1,4 +1,4 @@
-// Renders the BP2 form in Home Assistant's frontend (#35, #36), desktop and phone
+// Renders the BP2 and BP1 forms in Home Assistant's frontend (#35, #36), desktop and phone
 // sizes, and saves screenshots. Usage: node ui_form.mjs <ha url> <out dir>
 // Needs playwright-core (PLAYWRIGHT_CORE, default ./playwright-core) and the
 // Chromium of the mcr.microsoft.com/playwright image.
@@ -37,14 +37,14 @@ for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mo
   await page.screenshot({ path: `${out}/form-${name}.png`, fullPage: true });
   const seen = async labels => (await Promise.all(labels.map(async l =>
     (await page.getByText(l, { exact: true }).count()) > 0 ? l : null))).filter(Boolean);
-  report.push(`${name}: sections ${(await seen(["General settings", "Advanced settings", "Rules"])).join(", ")}`);
+  report.push(`${name}: sections ${(await seen(["Frigate", "Notification rules", "False alarm filter (optional)", "Advanced"])).join(", ")}`);
   report.push(`${name}: rules listed ${(await seen(["Main", "Delay"])).join(", ")}`);
   report.push(`${name}: advanced collapsed ${!(await page.getByText("Longest wait before notifying (seconds)", { exact: true }).first().isVisible())}`);
   await page.locator("ha-selector-object ha-icon-button, ha-selector-object ha-button").first().click();
   await page.waitForTimeout(2000);
   await page.screenshot({ path: `${out}/rule-${name}.png` });
-  const fields = await seen(["Cameras (empty = all of the instance)", "Review types", "Presence condition",
-    "Phones (Companion app)", "Delay between notifications (minutes)", "Critical notification"]);
+  const fields = await seen(["Cameras (empty = all)", "Notify for", "Only when",
+    "Phones (Companion app)", "Cooldown between notifications (minutes)", "Critical notification (rings in silent mode)"]);
   report.push(`${name}: rule dialog fields ${fields.length}/6 (${fields.join(", ")})`);
   if (name === "desktop") {
     // Saving an untouched rule, then a new rule: which values the form writes.
@@ -62,6 +62,17 @@ for (const [name, viewport] of [["desktop", { width: 1366, height: 1000 }], ["mo
     await page.waitForTimeout(3000);
     await page.screenshot({ path: `${out}/saved-${name}.png` });
   }
+  // BP1: only the Frigate section is open; the others are collapsed.
+  await page.goto(`${ha}/config/automation/edit/bp1`);
+  await page.getByText("Frigate instance", { exact: true }).first().waitFor({ timeout: 60000 });
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: `${out}/bp1-form-${name}.png`, fullPage: true });
+  report.push(`${name}: BP1 sections ${(await seen(["Frigate", "What to filter (optional)", "Advanced"])).join(", ")}`);
+  report.push(`${name}: BP1 collapsed ${!(await page.getByText("MQTT topic prefix", { exact: true }).first().isVisible())}`);
+  for (const section of ["What to filter (optional)", "Advanced"]) await page.getByText(section, { exact: true }).first().click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: `${out}/bp1-form-open-${name}.png`, fullPage: true });
+  report.push(`${name}: BP1 opened, prefix shown ${await page.getByText("MQTT topic prefix", { exact: true }).first().isVisible()}`);
   await context.close();
 }
 await browser.close();
