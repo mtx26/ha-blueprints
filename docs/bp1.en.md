@@ -1,15 +1,15 @@
-# BP1 — AI filtering of Frigate false positives
+# BP1 — Frigate AI object filter
 
 [Français](bp1.fr.md) · Blueprint: [`blueprints/automation/frigate_false_positive_filter.yaml`](../blueprints/automation/frigate_false_positive_filter.yaml)
 
-This automation blueprint reads the JSON verdict that Frigate's AI saves for each tracked object. It sets or removes the `false_positive` sub label, checks the write, then publishes an MQTT confirmation. It sends no notification. It works without Netvue Bridge, without the card and without the notification blueprint (BP2).
+This automation blueprint reads the JSON verdict that Frigate's AI saves for each tracked object. It sets or removes the `false_positive` sub label, checks the write, then publishes an MQTT confirmation. It sends no notification. It works without Netvue Bridge and without the notification blueprint (BP2).
 
 ## Requirements
 
 | Item | Tested version | Purpose |
 |---|---|---|
 | Home Assistant | 2026.12.2 | Declared `min_version`: 2025.4 (variable scoping), untested |
-| Frigate integration (HACS) | 5.16.0 | Instance and camera selectors |
+| Frigate integration (Marketplace, formerly HACS) | 5.16.0 | Instance and camera selectors |
 | MQTT in Home Assistant | — | Same broker as Frigate |
 | Frigate | 0.18.4 | Per-object AI descriptions as JSON (see below) |
 | `rest_command` package | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Reads the event and its review, writes the sub label |
@@ -19,26 +19,43 @@ The Frigate integration has no action to read an event or change its sub label. 
 1. Copy the package into `config/packages/`. Enable packages in `configuration.yaml` (`homeassistant: packages: !include_dir_named packages`).
 2. Replace `http://frigate.example:5000` with Frigate's internal address, reachable from Home Assistant only. For a second instance, duplicate the block under another name prefix, for example `frigate2_api_`.
 3. Restart Home Assistant.
-4. Import the blueprint from `https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_false_positive_filter.yaml`, then create an automation.
+4. Import the blueprint (button below, or **Settings › Automations & scenes › Blueprints › Import blueprint** with `https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_false_positive_filter.yaml`), then create an automation.
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_false_positive_filter.yaml)
 
 Frigate's port 5000 is unauthenticated and must stay internal. Port 8971 needs a short-lived JWT that `rest_command` cannot renew. Both read commands send `X-Cache-Bypass: 1`. Without that header, Frigate 0.18.4's nginx serves JSON answers up to 5 s old, and BP1 would judge a stale description or mark.
 
 ### Frigate side
 
-Frigate owns the provider, model, prompt and JSON schema. Each answer must be a JSON object with a `description` string. For the verdict, it holds a key named exactly after the Frigate label (`person`, `car`…), set to `true` or `false`. Schema and prompt example: issue #26 and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
+Frigate owns the provider, model, prompt and JSON schema. Each answer must follow the [expected JSON answer](#expected-json-answer). AI setup in Frigate and a prompt example: [Netvue Bridge guide](https://github.com/mtx26/netvue-bridge/blob/main/docs/en/README.md); synthetic answer set: [#26](https://github.com/mtx26/netvue-bridge/issues/26) and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
+
+### Expected JSON answer
+
+Contract shared by BP1 and BP2. Frigate saves the AI's answer as the object's description. The blueprints decide from its booleans, never from the sentence.
+
+| Field | Read by | Meaning | Missing or invalid |
+|---|---|---|---|
+| `description` (string, required) | BP1, BP2 | Sentence shown in the notification (BP2) | Answer not conforming: BP1 keeps the object; BP2 shows only the objects, like a classic alert, with no priority |
+| Exact Frigate label of the object: `person`, `car`, `dog`… (boolean) | BP1 | `false`: false positive, the object is marked; `true`: the mark is removed | No verdict: the object is kept |
+| Keys of `priority_accept_fields` and `priority_reject_fields` (booleans) | BP1 | `true` accepts or rejects the object before its label's verdict | Ignored |
+| Keys of a rule's `priority_fields`, `delivery` by default (booleans) | BP2 | `true` makes the notification a priority one | No priority |
+
+- Only JSON booleans count: `"true"`, `1` or `null` count for nothing. Keys are case-sensitive.
+- Compact or indented JSON is accepted. Invalid JSON, or JSON inside code fences, does not count: BP1 keeps the object, BP2 keeps the classic alert text. A plain sentence (not JSON) gives no verdict; BP2 shows it as is.
+- The MQTT message `{prefix}/tracked_object_update` (type `description`) carries neither the object's label nor its sub label: the blueprints read them from the event (`GET /api/events/{id}`).
 
 ## Inputs
 
-| Input | Default | Purpose |
-|---|---|---|
-| `frigate_instance` | empty | Frigate integration entry. Required when no camera is chosen, otherwise derived from the cameras. |
-| `cameras` | `[]` | Frigate integration cameras. Empty: every camera of the instance, including ones added later. |
-| `api_connection` | `frigate_api` | Name prefix of the instance's three `rest_command`: `<name>_event`, `<name>_review`, `<name>_sub_label`. |
-| `mqtt_prefix` | `frigate` | The instance's `mqtt.topic_prefix`. |
-| `false_positive_label` | `false_positive` | Sub label to set. At most 100 characters, not a number. Use the same value in the card and in BP2. |
-| `priority_accept_fields` | `[]` | JSON keys: any one at `true` accepts the object. |
-| `priority_reject_fields` | `[]` | JSON keys: any one at `true` rejects the object, unless a priority acceptance applies. |
-| `debug` | `false` | `info` log line for each decision, without the AI text. Shown with `logger: logs: blueprints: info`. |
+| Form label | Key | Default | Purpose |
+|---|---|---|---|
+| Frigate instance | `frigate_instance` | empty | Frigate integration entry. Required when no camera is chosen, otherwise derived from the cameras. |
+| Frigate cameras | `cameras` | `[]` | Frigate integration cameras. Empty: every camera of the instance, including ones added later. |
+| Frigate API connection | `api_connection` | `frigate_api` | Name prefix of the instance's three `rest_command`: `<name>_event`, `<name>_review`, `<name>_sub_label`. Lowercase letters, digits and `_` only. |
+| Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` | The instance's `mqtt.topic_prefix`. |
+| False positive mark | `false_positive_label` | `false_positive` | Sub label to set. At most 100 characters, not a number, no leading or trailing space. Type the same value in BP2 (`false_positive_label`). |
+| Priority accept keys | `priority_accept_fields` | `[]` | JSON keys: any one at `true` accepts the object. |
+| Priority reject keys | `priority_reject_fields` | `[]` | JSON keys: any one at `true` rejects the object, unless a priority acceptance applies. |
+| Decision log | `debug` | `false` | `info` log line for each decision, without the AI text. Shown with `logger: logs: blueprints: info`. |
 
 Example: [`examples/automation.yaml`](../examples/automation.yaml). Only one automation should mark a given camera.
 
@@ -74,7 +91,7 @@ Runs are queued (`mode: queued`, at most 100). Each run re-reads Frigate and con
 
 ## MQTT contract `{prefix}/blueprints/objects/evaluated`
 
-Reference contract for BP2 (#25).
+Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/34)) and read by BP2 ([#25](https://github.com/mtx26/netvue-bridge/issues/25)).
 
 - **Topic**: `{mqtt_prefix}/blueprints/objects/evaluated`, with the instance's prefix (`frigate/blueprints/objects/evaluated` by default).
 - **QoS 1, `retain: false`.** A later subscriber receives nothing.
@@ -90,7 +107,7 @@ Reference contract for BP2 (#25).
   | `review_id` | string or `null` | Review from `GET /api/review/event/{id}` on the same instance, when it belongs to the same camera and holds the object. `null` when it is missing (404), not created yet, inconsistent or unreadable. |
   | `camera` | string | Frigate camera name, read from the event |
 
-- **When.** After every evaluation whose state is verified in Frigate: mark set or removed then read back, mark already right, unknown verdict, another sub label left by an acceptation or a keep. A late correction after the review ended is confirmed too.
+- **When.** After every evaluation whose state is verified in Frigate: mark set or removed then read back, mark already right, unknown verdict, another sub label left by an acceptance or a keep. A late correction after the review ended is confirmed too.
 - **Never** when the event is unreadable or out of scope, the POST is refused, the write is not visible after ten reads, or the description changed during verification. The next description is then evaluated and confirmed.
 - **Guarantees for the subscriber.** On receipt, reading the event already shows the confirmed state. Messages may be duplicated, arrive before the review exists, or come several times for one object. They carry no verdict and no AI text. Subscribers re-read Frigate (`GET` with `X-Cache-Bypass: 1`) and compare the sub label with the configured mark.
 - BP1 waits for no acknowledgement and adds no delay. Marking works the same without subscribers.
@@ -100,7 +117,7 @@ Reference contract for BP2 (#25).
 - **MQTT prefix and connection are typed in.** No Home Assistant template gives an instance's prefix; the integration keeps it internally. The cameras' `client_id` attribute is Frigate's `mqtt.client_id`, not the prefix. A wrong pairing writes nothing, because an id from another instance gets a 404.
 - **BP1 active.** BP1 publishes no presence state. A disabled automation could not clear a retained message, which would then wrongly report BP1 as active. BP2 detects BP1 through an entity selector and reads the automation's `on`/`off` state, not its scope. The mark is typed in both BP1 and BP2.
 - **No catch-up (v1 choice).** Restarting Home Assistant, or turning off or editing the automation, empties the queue: the running evaluation and the waiting ones are lost. BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
-- **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. By the owner's decision ([#34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), a rejection replaces that value with the mark: the recognised name is lost on a rejected object, and a later acceptation never restores it (it only removes the mark). Acceptance or keep never touch another value. Face recognition may rewrite the name while the object is tracked: BP1's verification then ends as "write not visible", or the mark stays erased until the next description. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten too.
+- **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. By the owner's decision ([comment on #34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), a rejection replaces that value with the mark: the recognised name is lost on a rejected object, and a later acceptance never restores it (it only removes the mark). Acceptance or keep never touch another value. Face recognition may rewrite the name while the object is tracked: BP1's verification then ends as "write not visible", or the mark stays erased until the next description. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten too.
 - **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, including the normal 404 of a missing review. Hide it with `logger: logs: homeassistant.components.rest_command: error`. BP1 logs its own errors.
 - **UI.** Selectors and validation are tested by loading the blueprint. The form rendering in the UI is not tested.
 

@@ -1,29 +1,30 @@
 blueprint:
-  name: Frigate – filtrage IA des faux positifs (BP1)
+  name: Frigate AI object filter (BP1)
   author: mtx26
   description: >-
-    Marque ou démarque chaque objet Frigate d'après le verdict JSON enregistré
-    par l'IA de Frigate, vérifie la sous-étiquette puis publie
-    `{prefix}/blueprints/objects/evaluated`. Aucune notification.
-    Prérequis : intégration Frigate, MQTT et les trois `rest_command` décrites
-    dans docs/bp1.fr.md (docs/bp1.en.md en anglais).
+    Marks or unmarks each Frigate object from the JSON verdict saved by
+    Frigate's AI, checks the sub label, then publishes
+    `{prefix}/blueprints/objects/evaluated`. Sends no notification.
+    Requires the Frigate integration, MQTT and the three `rest_command` of
+    `examples/packages/frigate_api.yaml`. Guide:
+    https://github.com/mtx26/ha-blueprints/blob/main/docs/bp1.en.md
   domain: automation
   source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/frigate_false_positive_filter.yaml
   homeassistant:
     min_version: "2025.4.0"
   input:
     frigate_instance:
-      name: Instance Frigate
+      name: Frigate instance
       description: >-
-        Entrée de l'intégration Frigate. Obligatoire si aucune caméra n'est
-        choisie ; sinon déduite des caméras, qui doivent toutes lui appartenir.
+        Frigate integration entry. Required when no camera is chosen;
+        otherwise derived from the cameras, which must all belong to it.
       default: ""
       selector:
         config_entry:
           integration: frigate
     cameras:
-      name: Caméras Frigate
-      description: Vide = toutes les caméras de l'instance choisie.
+      name: Frigate cameras
+      description: Empty = every camera of the chosen instance.
       default: []
       selector:
         entity:
@@ -32,42 +33,45 @@ blueprint:
             integration: frigate
             domain: camera
     api_connection:
-      name: Connexion API Frigate
+      name: Frigate API connection
       description: >-
-        Préfixe des trois `rest_command` de cette instance :
-        `<nom>_event`, `<nom>_review` et `<nom>_sub_label`.
+        Prefix of this instance's three `rest_command`:
+        `<prefix>_event`, `<prefix>_review` and `<prefix>_sub_label`.
+        Lowercase letters, digits and `_` only.
       default: frigate_api
       selector:
         text:
     mqtt_prefix:
-      name: Préfixe MQTT de Frigate
-      description: "`mqtt.topic_prefix` de cette instance."
+      name: Frigate MQTT topic prefix
+      description: "`mqtt.topic_prefix` of this instance."
       default: frigate
       selector:
         text:
     false_positive_label:
-      name: Sous-étiquette des faux positifs
-      description: Au plus 100 caractères ; la même dans la carte et BP2.
+      name: False positive mark
+      description: >-
+        Sub label to set. At most 100 characters, not a number, no leading or
+        trailing space. Use the same value in the notification blueprint (BP2).
       default: false_positive
       selector:
         text:
     priority_accept_fields:
-      name: Champs d'acceptation prioritaire
-      description: Clés JSON ; une seule à `true` accepte l'objet.
+      name: Priority accept keys
+      description: JSON keys; any one set to `true` accepts the object.
       default: []
       selector:
         text:
           multiple: true
     priority_reject_fields:
-      name: Champs de rejet prioritaire
-      description: Clés JSON ; une seule à `true` rejette l'objet, sauf acceptation prioritaire.
+      name: Priority reject keys
+      description: JSON keys; any one set to `true` rejects the object, unless a priority accept key applies.
       default: []
       selector:
         text:
           multiple: true
     debug:
-      name: Journal de décision
-      description: Écrit le motif de chaque décision (sans description IA).
+      name: Decision log
+      description: Logs the reason for each decision (without the AI description).
       default: false
       selector:
         boolean:

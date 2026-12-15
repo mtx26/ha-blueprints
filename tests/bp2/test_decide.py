@@ -95,6 +95,20 @@ def summary(d):
     return acts, ", ".join(d["why"])
 
 
+# French wording of the shared #26 dataset's expectations, for the report only.
+EXPECT_FR = {
+    "eligible, normal level": "admissible, niveau normal",
+    "object skipped (marked)": "objet écarté (marqué)",
+    "eligible (standalone mode ignores marks)": "admissible (le mode autonome ignore les marques)",
+    "eligible, normal level; the string is not converted": "admissible, niveau normal ; la chaîne n'est pas convertie",
+    "skipped, no priority from this object": "écarté, aucune priorité venant de cet objet",
+    "eligible, priority level": "admissible, niveau prioritaire",
+    "eligible, normal level (string)": "admissible, niveau normal (chaîne)",
+    "eligible, text shown, normal level": "admissible, texte affiché, niveau normal",
+}
+GROUPS = "WBDHPRTXC"
+
+
 def row(case, when, situation, d, expected):
     acts, why = summary(d)
     ROWS.append(f"| {case} | {when} | {situation} | {acts} | {why} | {expected} |")
@@ -152,17 +166,17 @@ async def main():
     row("B2", "5 s", "confirmation BP1, objet sans marque", d, "envoi")
     d = env.decide([main_rule], rv, {"e1": event(desc=p)}, t0 + 8, exclusion=True)
     check("B3", kinds(d) == ["send"], "BP1 silent, unmarked, field 5 default: send at 8 s", d)
-    row("B3", "8 s", "BP1 absent, champ 5 = autoriser", d, "envoi")
+    row("B3", "8 s", "BP1 absent, no_confirmation = allow_unmarked", d, "envoi")
     d = env.decide([main_rule], rv, {"e1": event(desc=p)}, t0 + 8, exclusion=True, policy="suspend")
     check("B4", d["why"] == ["held"] and not d["actions"], "BP1 silent, field 5 suspend: held", d)
-    row("B4", "8 s", "BP1 absent, champ 5 = suspendre", d, "suspendu")
+    row("B4", "8 s", "BP1 absent, no_confirmation = suspend", d, "suspendu")
     d = env.decide([main_rule], rv, {"e1": event(desc=p, sub_label="false_positive")}, t0 + 5, exclusion=True,
                    evaluated={"e1": t0 + 5})
     check("B5", d["why"] == ["rejected"] and not d["actions"], "marked and confirmed: nothing", d)
     row("B5", "5 s", "objet marqué et confirmé", d, "rien")
     d = env.decide([main_rule], rv, {}, t0 + 8, exclusion=True, api_ok=False)
     check("B6", kinds(d) == ["send"] and d["why"] == ["allowed"], "API answer missing: not a rejection", d)
-    row("B6", "8 s", "filtre actif, réponse API absente (objet absent)", d, "jamais un rejet ; champ 5")
+    row("B6", "8 s", "filtre actif, réponse API absente (objet absent)", d, "jamais un rejet ; no_confirmation")
     nowait = rule("NoWait", objects=["person"], cooldown=0, wait_for_ai=False)
     rv = apply(None, env.decide([nowait], review(), {}, t0, exclusion=True, api_ok=False, evaluated={"e1": t0}))
     rv = dict(rv, retries=3)  # API retries used up: only the deadline can wake the review
@@ -173,7 +187,7 @@ async def main():
         "suspendu, minuterie à 8 s")
     d = env.decide([nowait], rv, {}, t0 + 8, exclusion=True, api_ok=False, evaluated={"e1": t0})
     check("B8", kinds(d) == ["send"], "at the deadline: field 5 decides (send)", d)
-    row("B8", "8 s", "même revue à l'échéance", d, "envoi (champ 5)")
+    row("B8", "8 s", "même revue à l'échéance", d, "envoi (no_confirmation)")
 
     # ------------------------------------------------ delay shared by cameras
     delay = rule("Delay", objects=["person"], cooldown=10, wait_for_ai=False)
@@ -350,11 +364,11 @@ async def main():
 
     # ------------------------------------------------ transitions per phone (#39)
     tr = rule("Main", objects=["person"], cooldown=0, wait_for_ai=False, critical="priority")
-    seq = [("normal", {"description": "Quelqu'un", "person": True}, ["send"]),
-           ("priority", {"description": "Livreur", "delivery": True}, ["ring"]),
-           ("duplicate", {"description": "Livreur", "delivery": True}, []),
-           ("normal", {"description": "Il repart", "person": True}, ["update"]),
-           ("priority again", {"description": "Il revient", "delivery": True}, ["update"])]
+    seq = [("description normale", {"description": "Quelqu'un", "person": True}, ["send"]),
+           ("hausse de priorité (livraison)", {"description": "Livreur", "delivery": True}, ["ring"]),
+           ("même description en double", {"description": "Livreur", "delivery": True}, []),
+           ("retour au niveau normal", {"description": "Il repart", "person": True}, ["update"]),
+           ("seconde hausse de priorité", {"description": "Il revient", "delivery": True}, ["update"])]
     rv, t = review(), t0
     for i, (what, desc, expected) in enumerate(seq):
         d = env.decide([tr], rv, {"e1": event(desc=desc)}, t + 10 * i)
@@ -429,7 +443,9 @@ async def main():
             variant = "spaced" if spaced else "compact"
             check(f"C{n + 1}-{variant}", ok, exp, d)
             if not spaced:
-                row(f"C{n + 1}", "-", f"#26 bp2_cases {n + 1} ({'filtre' if exclusion else 'autonome'})", d, exp)
+                marked = ", objet marqué" if c["sub_label"] else ""
+                row(f"C{n + 1}", "-", f"#26 cas {n + 1} ({'filtre' if exclusion else 'autonome'}{marked}) : `{raw}`", d,
+                    EXPECT_FR.get(exp, exp))
     for n, raw in enumerate(contract["structure_cases"]["raw"]):
         d = env.decide([case_rule], review(t0=t0), {"e1": event(desc=raw)}, t0 + 8)
         want = contract["structure_cases"]["bp2_text"][n]
@@ -439,7 +455,8 @@ async def main():
 
     with open(f"{OUT}/decisions.md", "w") as f:
         f.write("| Cas | Heure | Situation | Envois (téléphone, type, niveau) | Statut des règles | Attendu |\n")
-        f.write("|---|---|---|---|---|---|\n" + "\n".join(ROWS) + "\n")
+        rows = sorted(ROWS, key=lambda r: (GROUPS.index(r[2]), int(r[3:r.index(" ", 3)])))
+        f.write("|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n")
     print(f"\n{len(FAILED)} failed", *FAILED, sep="\n")
     await hass.async_stop(force=True)
     sys.exit(1 if FAILED else 0)
