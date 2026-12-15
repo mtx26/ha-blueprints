@@ -1,4 +1,4 @@
-# BP1 — Frigate AI false alarm filter (filtrage IA des faux positifs)
+# Frigate – AI false alarm filter (BP1, filtrage IA des faux positifs)
 
 [English](bp1.en.md) · Blueprint : [`blueprints/automation/frigate_false_positive_filter.yaml`](../blueprints/automation/frigate_false_positive_filter.yaml)
 

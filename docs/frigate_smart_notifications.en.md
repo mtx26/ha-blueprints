@@ -1,10 +1,10 @@
-# Frigate smart notifications (BP2)
+# Frigate – Smart notifications (BP2)
 
 [Français](frigate_smart_notifications.fr.md) · [Tests (French)](frigate_smart_notifications-tests.md)
 
 Home Assistant blueprint that notifies Frigate reviews on phones (Companion
 app) according to repeatable rules. It works with any Frigate camera, alone or
-with the [Frigate AI false alarm filter blueprint (BP1)](bp1.en.md). It validates
+with the [Frigate – AI false alarm filter blueprint (BP1)](bp1.en.md). It validates
 no class, writes no label in Frigate and never calls an AI provider.
 Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 
