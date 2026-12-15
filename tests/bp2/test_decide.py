@@ -319,8 +319,15 @@ async def main():
     d = env.decide([nowait1], review(), {"e1": event()}, t0, review_url="/lovelace/cameras?advanced-camera-card-action.camera_select={camera}"
                    "&advanced-camera-card-action.review")
     data = d["actions"][0]["data"]["data"]
-    check("V2", data["actions"][0] == {"action": "URI", "title": "Video", "uri": "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a&advanced-camera-card-action.review"}
-          and data["url"].endswith("/notifications/r1/review_preview.gif"), "reviews page: Video opens the camera's reviews in the card", d)
+    page = "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a&advanced-camera-card-action.review"
+    check("V2", [b["title"] for b in data["actions"]] == ["Live"] and data["url"] == data["clickAction"] == page,
+          "reviews page: touch opens it in the app, no duplicate Video button", d)
+    livetap = rule("LiveTap", objects=["person"], cooldown=0, wait_for_ai=False, tap_action="live")
+    d = env.decide([livetap], review(), {"e1": event()}, t0, review_url="/lovelace/cameras?advanced-camera-card-action.camera_select={camera}"
+                   "&advanced-camera-card-action.review")
+    data = d["actions"][0]["data"]["data"]
+    check("V3", data["actions"][0] == {"action": "URI", "title": "Video", "uri": page} and data["url"].startswith("entity_id:"),
+          "touch opens the live view: the Video button opens the reviews page", d)
     d = env.decide([nowait1], review(), {"e1": event()}, t0)
     check("G1", d["actions"][0]["data"]["data"]["tag"] == "frigate-" + "01entryfrigate"[-8:] + "-r1", "short tag: last 8 of the instance", d)
     long_rid = "1765700000.123456-" + "x" * 46

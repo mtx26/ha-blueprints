@@ -733,10 +733,10 @@ async def s26(s):
     await s.at(5)
     got = pushes("r26", s.t0)
     s.check(len(got) == 1 and s.t(got[0]["t"]) < 4, "confirmation kept: sent at the promotion, not at 8 s")
-    acts = got[0]["data"].get("actions", []) if got else []
-    s.check(any(b["title"] == "Video" and b["uri"] == "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a"
-                "&advanced-camera-card-action.review" for b in acts),
-            "reviews page set: Video button opens the camera's reviews in the card")
+    d = got[0]["data"] if got else {}
+    page = "/lovelace/cameras?advanced-camera-card-action.camera_select=cam_a&advanced-camera-card-action.review"
+    s.check(d.get("url") == d.get("clickAction") == page and all(b["title"] != "Video" for b in d.get("actions", [])),
+            "reviews page set: touch opens the camera's reviews in the app, no duplicate Video button")
     s.record("r26", "excl")
 
 

@@ -77,7 +77,7 @@ hints, and each field's YAML key; this guide names fields by their key.
 | Advanced settings | Frigate MQTT topic prefix | `mqtt_prefix` | `frigate` |
 | Advanced settings | Frigate API connection | `api_connection` | `frigate_api`, as in BP1 |
 | Advanced settings | False positive mark | `false_positive_label` | `false_positive`, BP1's mark |
-| Advanced settings | Page of the camera's reviews | `review_url` | empty: no Video button |
+| Advanced settings | Page of the camera's reviews | `review_url` | empty: touching opens the review's preview |
 
 ### Rules (Rules section)
 
@@ -162,9 +162,12 @@ described below.
 | Every relevant object marked | Withdrawn (exclusion on, no other rule keeps it) |
 | Mark removed afterwards | Examined again, sent again |
 
-**Touch and buttons**: touching opens the exact review's preview, served by
-HA's Frigate integration. The buttons are named "Live" and "Video". The Video
-button exists only when `review_url` is set; that field accepts `{camera}`,
+**Touch and buttons**: touching the notification opens the `review_url` page
+in the app when it is set; otherwise the exact review's animated preview,
+served by HA's Frigate integration, which the app hands to the browser (Safari
+on an iPhone, real test on 15/12). The buttons are named "Live" and "Video".
+The Video button exists only when `review_url` is set and touching opens
+something else (`tap_action` set to `live` or `none`); that field accepts `{camera}`,
 `{review_id}` and `{client_id}`. With Advanced Camera Card, unchanged:
 
 ```text
@@ -219,8 +222,9 @@ timeout in Home Assistant 2026.12.2).
 - No resumption after a HA restart (v1): a wait or a deferred update in
   progress is dropped. The kept state only prevents ringing twice; the
   review's next message (update, end) handles it again.
-- Real Android and iOS not tested: replacement, withdrawal, critical sound,
-  opening the preview, the `review_url` page and `entity_id:` remain to check on devices.
+- Real iOS (15/12): a test notification opens the `review_url` page in the
+  app and the preview in Safari. Still to check on devices, Android included:
+  replacement, withdrawal, critical sound and `entity_id:`.
 - Android, to check: after the notification is swiped away, a quiet update
   (`alert_once`) creates a new notification that may ring. Untested
   hypothesis; turning `silent_updates` off avoids it.
