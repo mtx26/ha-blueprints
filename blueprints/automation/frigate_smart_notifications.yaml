@@ -35,7 +35,8 @@ blueprint:
           description: >-
             Add one rule per kind of notification. Every enabled rule is
             checked; a phone gets the strongest notification any rule allows,
-            with the texts of the first such rule in this list. Empty lists
+            with the content (texts, image, sound, buttons) of the first such rule
+            in this list. Empty lists
             mean all (cameras, objects, people).
           selector:
             object:
@@ -220,7 +221,7 @@ blueprint:
                         - {label: The live camera, value: live}
                         - {label: Nothing, value: none}
                 video_button:
-                  label: Video button (needs the reviews page, see Advanced)
+                  label: Video button (needs the reviews page, see Advanced; only when touching opens something else)
                   default: true
                   selector:
                     boolean: {}
@@ -270,6 +271,7 @@ blueprint:
                 domain: automation
         no_confirmation:
           name: If the filter does not answer in time
+          description: The wait is the "Longest wait before notifying" of Advanced.
           default: allow_unmarked
           selector:
             select:
@@ -293,9 +295,9 @@ blueprint:
         review_url:
           name: Reviews page (optional)
           description: >-
-            App page opened by touching the notification or its Video button.
-            Empty: touching opens the review's preview, and there is no Video
-            button. With Advanced Camera Card (camera id = Frigate camera name):
+            App page opened by touching the notification, or by its Video button
+            when touching opens the live view. Empty: touching opens the
+            review's preview, and there is no Video button. With Advanced Camera Card (camera id = Frigate camera name):
             /lovelace/<dashboard>?advanced-camera-card-action.camera_select={camera}&advanced-camera-card-action.review
             opens the camera's latest review, not always the notified one.
             Placeholders {camera}, {review_id}, {client_id}.
@@ -371,7 +373,7 @@ variables:
   rules_in: !input rules
   exclusion_wanted: !input exclude_false_positives
   bp1: !input bp1_automation
-  # The exclusion pauses while the chosen object filter automation is not on.
+  # The exclusion pauses while the chosen false alarm filter automation is not on.
   exclusion: "{{ exclusion_wanted and (not bp1 or is_state(bp1, 'on')) }}"
   silent: !input silent_updates
   max_wait: !input max_wait

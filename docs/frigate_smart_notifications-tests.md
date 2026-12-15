@@ -1,4 +1,4 @@
-# Frigate Smart Notifications : tests
+# Frigate smart notifications : tests
 
 [Guide](frigate_smart_notifications.fr.md) · Script : [`tests/run_bp2.sh`](../tests/run_bp2.sh)
 
@@ -48,7 +48,7 @@ Doubles de test :
 
 | Capacité | Version | Fonction | Preuve | Repli |
 |---|---|---|---|---|
-| Sections d'entrées repliables | HA 2026.12.2 | Sections « False alarm filter » et « Advanced » repliées (BP1 : « What to filter » et « Advanced ») | `ui_form.sh` : sections repliées, puis ouvertes pour BP1 (bureau, mobile) | — |
+| Sections d'entrées repliables | HA 2026.12.2 | Sections « False alarm filter » et « Advanced » repliées (BP1 : « AI verdict exceptions » et « Advanced ») | `ui_form.sh` : sections repliées, puis ouvertes pour BP1 (bureau, mobile) | — |
 | Sélecteur `object` répétable (`fields`, `multiple`, `label_field`) | HA 2026.12.2, frontend 20261125.5 | Règles ajoutées, modifiées, réordonnées, supprimées | `ui_form.sh` : règles listées, dialogue, nouvelle règle avec défauts ; S19 | Pas de duplication : copie en YAML |
 | Défauts des champs d'objet | HA 2026.12.2 | Appliqués par le formulaire seulement | `ui_form.sh` (règle YAML sans clé : champ vide ; nouvelle règle : défauts écrits) | Le blueprint applique lui-même chaque défaut |
 | Lecture des revues et événements | Intégration Frigate 5.16.0 | Aucune action de lecture | — | `rest_command` (paquets `frigate_api.yaml`, `frigate_smart_notifications.yaml`) |

@@ -55,7 +55,7 @@ Home Assistant 2026.12.2, intégration Frigate 5.16.0, Frigate 0.18.4.
 | BP1 actif vu depuis BP2 | État `on`/`off` de l'automatisation via un sélecteur d'entité (décision) ; périmètre non lisible | S20 (BP2) | Marque saisie à la main dans BP1 et BP2 |
 | Marque configurée partagée avec BP2 | Même valeur saisie dans `false_positive_label` des deux blueprints ; BP2 n'exclut que sa marque | `scope` (BP1 écrit `faux_positif`), S27 (BP2 exclut `faux_positif`, l'automatisation réglée sur `false_positive` ne l'exclut pas) | — |
 | Persistance des exécutions en file | Aucune : arrêter l'automatisation vide la file ; un redémarrage fait de même (non rejoué) | Groupe `reload` | Aucune reprise (choix de la v1) |
-| Rendu des formulaires de BP1 et BP2 dans l'interface | Sections affichées, sections repliées fermées puis ouvertes, sur bureau et téléphone | `tests/bp2/ui_form.sh` | — |
+| Rendu des formulaires de BP1 et BP2 dans l'interface | Captures ; échec si une section manque ou n'est pas repliée ; sections de BP1 ouvertes ensuite (bureau, téléphone). Les champs du dialogue de règle sont seulement rapportés | `tests/bp2/ui_form.sh` | — |
 
 ## Non couvert
 

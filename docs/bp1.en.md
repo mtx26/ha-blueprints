@@ -52,8 +52,8 @@ The first column is the form's section, the second its label, the third the YAML
 |---|---|---|---|---|
 | Frigate | Frigate instance | `frigate_instance` | empty | Frigate integration entry. Required when no camera is chosen, otherwise derived from the cameras. |
 | Frigate | Cameras (optional) | `cameras` | `[]` | Frigate integration cameras. Empty: every camera of the instance, including ones added later. |
-| What to filter (optional), collapsed | Never mark when one of these keys is true | `priority_accept_fields` | `[]` | JSON keys: any one at `true` accepts the object (and removes the mark). |
-| What to filter | Always mark when one of these keys is true | `priority_reject_fields` | `[]` | JSON keys: any one at `true` rejects the object, unless a priority acceptance applies. |
+| AI verdict exceptions (optional), collapsed | Never mark when one of these keys is true | `priority_accept_fields` | `[]` | JSON keys: any one at `true` accepts the object (and removes the mark). |
+| AI verdict exceptions | Always mark when one of these keys is true | `priority_reject_fields` | `[]` | JSON keys: any one at `true` rejects the object, unless a priority acceptance applies. |
 | Advanced, collapsed | MQTT topic prefix | `mqtt_prefix` | `frigate` | The instance's `mqtt.topic_prefix`. |
 | Advanced | REST commands name | `api_connection` | `frigate_api` | Name prefix of the instance's three `rest_command`: `<name>_event`, `<name>_review`, `<name>_sub_label`. Lowercase letters, digits and `_` only. |
 | Advanced | Sub label of a false alarm | `false_positive_label` | `false_positive` | Sub label to set. At most 100 characters, not a number, no leading or trailing space. Type the same value in BP2 (`false_positive_label`). |
@@ -65,10 +65,10 @@ Example: [`examples/automation.yaml`](../examples/automation.yaml). Only one aut
 
 Netvue Bridge reads everything from its own server; a blueprint only sees what Home Assistant shows it. Two Home Assistant limits (2026.12.2, Frigate integration 5.16.0) keep the MQTT prefix and the `rest_command` name, collapsed under "Advanced":
 
-1. **A template reads only `domain`, `title`, `state`, `source` and `disabled_by` from an integration entry.** Neither Frigate's URL nor its MQTT prefix. The integration keeps the prefix internally and exposes it in no entity attribute (`client_id` is the `mqtt.client_id`, not the prefix).
+1. **A template reads only `domain`, `title`, `state`, `source`, `disabled_by` and `pref_disable_polling` from an integration entry.** Neither Frigate's URL nor its MQTT prefix. The integration keeps the prefix internally and exposes it in no entity attribute (`client_id` is the `mqtt.client_id`, not the prefix).
 2. **The Frigate integration has no action to read an event or a review, or to write a sub label.** Its actions: `export_recording`, `favorite_event`, `ptz`, `create_event`, `end_event`, `review_summarize`. Hence the package's `rest_command`, which Home Assistant cannot tie to an instance.
 
-Subscribing to `+/tracked_object_update` would not find the prefix either: only camera names would tie a prefix to an instance, and two instances may have cameras with the same name. With a single Frigate instance left at its defaults, there is nothing to change.
+One more `rest_command` could read the prefix from Frigate's `/api/config`, as the integration does. But an MQTT trigger's topic is fixed when the automation loads: it would take a subscription to `+/tracked_object_update` (every prefix on the broker) and one more REST call per message, and the `rest_command` name would still be typed for a second instance. Not adopted: nothing to gain for an instance left at its defaults, which has nothing to change.
 
 ## How it works
 
@@ -130,7 +130,7 @@ Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/3
 - **No catch-up (v1 choice).** Restarting Home Assistant, or turning off or editing the automation, empties the queue: the running evaluation and the waiting ones are lost. BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
 - **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. By the owner's decision ([comment on #34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), a rejection replaces that value with the mark: the recognised name is lost on a rejected object, and a later acceptance never restores it (it only removes the mark). Acceptance or keep never touch another value. Face recognition may rewrite the name while the object is tracked: BP1's verification then ends as "write not visible", or the mark stays erased until the next description. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten too.
 - **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, including the normal 404 of a missing review. Hide it with `logger: logs: homeassistant.components.rest_command: error`. BP1 logs its own errors.
-- **UI.** Selectors and validation are tested by loading the blueprint. The form rendering (sections, collapsed sections), desktop and phone sizes, is checked by `tests/bp2/ui_form.sh`.
+- **UI.** Selectors and validation are tested by loading the blueprint. The form rendering (sections, collapsed then opened), desktop and phone sizes, is captured by `tests/bp2/ui_form.sh`, which fails if a section is missing or not collapsed.
 
 ## Tests
 
