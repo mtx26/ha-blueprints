@@ -39,13 +39,10 @@ mkdir -p "$C/blueprints/automation/mtx26" "$C/packages"
 cp "${BLUEPRINT:-$REPO/blueprints/automation/frigate_smart_notifications.yaml}" \
   "$C/blueprints/automation/mtx26/frigate_smart_notifications.yaml"
 # The documented packages, pointed at the simulated Frigate API: instance a
-# with the shared frigate_api.yaml and BP2's package, instance b with the
+# with BP2's package alone (not BP1's frigate_api.yaml), instance b with the
 # second instance example (prefix frigate_garage_api renamed frigate_b_api).
-A='s#http://frigate.example:5000/api/#http://bp2-mock:8080/a/api/#'
-sed "$A" "$REPO/examples/packages/frigate_api.yaml" > "$C/packages/frigate_api.yaml"
-sed "$A" "$REPO/examples/packages/frigate_smart_notifications.yaml" > "$C/packages/frigate_smart_notifications.yaml"
-sed 's#http://frigate.example:5000/api/#http://bp2-mock:8080/b/api/#; s#frigate_api_#frigate_b_api_#' \
-  "$REPO/examples/packages/frigate_api.yaml" > "$C/packages/frigate_b.yaml"
+sed 's#http://frigate.example:5000/api/#http://bp2-mock:8080/a/api/#' \
+  "$REPO/examples/packages/frigate_smart_notifications.yaml" > "$C/packages/frigate_smart_notifications.yaml"
 sed 's#http://frigate-garage.example:5000/api/#http://bp2-mock:8080/b/api/#; s#frigate_garage_api_#frigate_b_api_#' \
   "$REPO/examples/frigate_smart_notifications/second_instance_package.yaml" > "$C/packages/frigate_b_bp2.yaml"
 

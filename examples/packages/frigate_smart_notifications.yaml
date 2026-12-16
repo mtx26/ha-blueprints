@@ -1,15 +1,14 @@
-# Prerequisites of the Frigate smart notifications blueprint, set up once,
-# next to examples/packages/frigate_api.yaml (Frigate API access shared with
-# the false alarm filter blueprint, which brings frigate_api_review).
-# Copy both files to <config>/packages/ and enable packages in configuration.yaml:
+# Prerequisites of the Frigate smart notifications blueprint, set up once.
+# Copy this file to <config>/packages/ and enable packages in configuration.yaml:
 #   homeassistant:
 #     packages: !include_dir_named packages
 # then restart Home Assistant. Guide: docs/frigate_smart_notifications.en.md
 
 rest_command:
-  # Two more reads of the same Frigate instance, with the same address as in
-  # frigate_api.yaml (internal port 5000, never exposed to the Internet).
-  # Another instance: copy them with its own prefix (frigate2_api_...).
+  # Two reads of the Frigate instance. Replace http://frigate.example:5000 with
+  # its internal port 5000, reachable from Home Assistant only (never exposed
+  # to the Internet). Another instance: copy them with its own prefix
+  # (frigate2_api_...).
   # X-Cache-Bypass: Frigate's nginx otherwise serves JSON GET answers up to 5 s old.
   frigate_api_review_id:
     url: "http://frigate.example:5000/api/review/{{ review_id }}"

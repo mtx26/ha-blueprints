@@ -44,7 +44,7 @@ if blueprint.get("mode") != "queued":
 for path in (ROOT / "tests/fixtures").rglob("*.json"):
     json.loads(path.read_text())
 package = yaml.safe_load((ROOT / "examples/packages/frigate_api.yaml").read_text())
-if set(package["rest_command"]) != {"frigate_api_event", "frigate_api_review", "frigate_api_sub_label"}:
-    errors.append("example package must define the three frigate_api_* commands")
+if set(package["rest_command"]) != {"frigate_api_event", "frigate_api_sub_label"}:
+    errors.append("example package must define the two frigate_api_* commands")
 print("\n".join(errors) or "static checks passed")
 sys.exit(1 if errors else 0)

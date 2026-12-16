@@ -77,8 +77,8 @@ blueprint:
           name: REST commands name
           description: >-
             Change only for a second Frigate: the name you gave its copy of the
-            `frigate_api` package (`<name>_event`, `<name>_review`,
-            `<name>_sub_label`). Lowercase letters, digits and `_`.
+            `frigate_api` package (`<name>_event`, `<name>_sub_label`).
+            Lowercase letters, digits and `_`.
           default: frigate_api
           selector:
             text:
@@ -288,19 +288,11 @@ actions:
                 ~ (written.status if written is defined else 'sans réponse') ~ ')' }} ; aucune confirmation.
           - stop: État non vérifié
 
-  - action: "rest_command.{{ api }}_review"
-    data:
-      event_id: "{{ msg.id }}"
-    response_variable: review
-    continue_on_error: true
-  - variables:
-      found: >-
-        {% set r = review.content if review is defined and review.status == 200 and review.content is mapping else {} %}
-        {% set ok = r and r.camera == event.camera and r.data is mapping and msg.id in (r.data.detections | default([])) %}
-        {{ {'review_id': r.id if ok else none} }}
+  # No review id: Frigate tells which review holds an object only in {prefix}/reviews,
+  # when it saves it there; until then GET /api/review/event/{id} answers 404.
   - action: mqtt.publish
     data:
       topic: "{{ mqtt_prefix }}/blueprints/objects/evaluated"
-      payload: "{{ {'event_id': msg.id, 'review_id': found.review_id, 'camera': event.camera} | to_json }}"
+      payload: "{{ {'event_id': msg.id, 'camera': event.camera} | to_json }}"
       qos: 1
       retain: false

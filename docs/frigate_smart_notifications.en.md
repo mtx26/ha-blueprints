@@ -21,20 +21,19 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 - For descriptions and priorities: Frigate's generative AI, set to answer
   with the [expected JSON answer](bp1.en.md#expected-json-answer). Without
   AI, see **Wait** below.
-- Two YAML packages, once (a blueprint can create no REST command, sensor
+- One YAML package, once (a blueprint can create no REST command, sensor
   or script):
-  - [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
-    the Frigate API access shared with the false alarm filter blueprint (BP1),
-    whose `frigate_api_review` BP2 uses;
-  - [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
-    two more reads (`frigate_api_review_id`, `frigate_api_events`), the
-    notifications' state kept across restarts
-    (`sensor.frigate_smart_notifications`) and a timer that wakes the
-    automation up without holding its queue
-    (`script.frigate_smart_notifications_timer`), the send script
-    (`script.frigate_smart_notifications_send`) and the history exclusion.
+  [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
+  two reads of Frigate's API (`frigate_api_review_id`, for a review the
+  automation no longer keeps when its timer ends, and `frigate_api_events`),
+  the notifications' state kept across restarts
+  (`sensor.frigate_smart_notifications`) and a timer that wakes the
+  automation up without holding its queue
+  (`script.frigate_smart_notifications_timer`), the send script
+  (`script.frigate_smart_notifications_send`) and the history exclusion.
+  BP1's package (`frigate_api.yaml`) is not needed.
 
-  Copy them to `<config>/packages/`, enable packages in `configuration.yaml`,
+  Copy it to `<config>/packages/`, enable packages in `configuration.yaml`,
   replace `http://frigate.example:5000` with Frigate's internal address (port
   5000, never exposed to the Internet), then restart:
 
@@ -50,8 +49,7 @@ The package also keeps the state sensor and its events out of the history
 (`recorder: exclude:`, merged with your configuration): the state is larger
 than the history accepts, and the sensor keeps it itself.
 
-Second Frigate instance: copy the block of `frigate_api.yaml` under another
-prefix and add [`examples/frigate_smart_notifications/second_instance_package.yaml`](../examples/frigate_smart_notifications/second_instance_package.yaml),
+Second Frigate instance: add [`examples/frigate_smart_notifications/second_instance_package.yaml`](../examples/frigate_smart_notifications/second_instance_package.yaml),
 then create one automation per instance (the instance's connection prefix and
 MQTT prefix).
 
@@ -126,11 +124,13 @@ Examples: [`examples/frigate_smart_notifications/`](../examples/frigate_smart_no
 (AI descriptions) and, with the exclusion, `{prefix}/blueprints/objects/evaluated`
 (BP1's confirmations). They may come in any order. Each message reads the
 review's objects from the API (`/api/event_ids`, at most 50 objects per
-review), once for every rule. The
-review itself is read (`/api/review/...`) only while the automation does not
-know it yet. A review no rule concerns is not kept; an unknown review over
-for more than a minute is never notified. Beyond 30 kept reviews, the ones
-never notified go first.
+review), once for every rule. Only the review messages tell which review
+holds an object: Frigate saves that link when it publishes them, so its API
+knows it no sooner. A description or a confirmation whose object no kept
+review lists yet waits for the review's message that lists it (the
+confirmation is kept, the description is read then). A review no rule
+concerns is not kept; an unknown review over for more than a minute is never
+notified. Beyond 30 kept reviews, the ones never notified go first.
 
 **Wait**: the first time a rule concerns a review, one deadline (8 s) is set.
 The rule waits for its objects' description (`wait_for_ai`) and BP1's
@@ -209,7 +209,7 @@ timeout in Home Assistant 2026.12.2).
 | Days and midnight | The day checked is the day the hours start (22:00-07:00 on Friday covers Saturday 03:00) | Current calendar day |
 | Unknown presence | A person unavailable is not in the zone: with "all present", they block the send | Count them present |
 | API down with the exclusion | With no answer or confirmation at the deadline, `no_confirmation` decides: `allow_unmarked` (default) sends the alert of an object whose mark is unknown | `suspend`: nothing is sent without a confirmation or an answer (strict) |
-| Review not there yet (404) | Wait for the review's message, which makes it known | Read the API again apart |
+| Object not yet in a known review | Wait for the review's message that lists it | Ask the API by object: it answers 404 until Frigate publishes that message, and always for an object no review takes, with a warning in the log each time; it found a review whose messages HA missed |
 
 ## Limits
 
@@ -229,7 +229,10 @@ timeout in Home Assistant 2026.12.2).
   notification (same `tag`) but each rings.
 - No resumption after a HA restart (v1): a wait or a deferred update in
   progress is dropped. The kept state only prevents ringing twice; the
-  review's next message (update, end) handles it again.
+  review's next message (update, end) handles it again. The same goes for a
+  review whose messages were missed (HA stopped, automation off or full
+  queue): it is handled at its next message, at the latest its end (presence
+  plus `cutoff_time`); if its end was missed too, it is never notified.
 - Real iOS (15/12): a test notification opens the `review_url` page in the
   app and the preview in Safari. Still to check on devices, Android included:
   replacement, withdrawal, critical sound and `entity_id:`.
