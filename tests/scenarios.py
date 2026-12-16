@@ -197,8 +197,8 @@ def evaluate(broker, *, inst=1, camera="garden", label="person", stored, before=
     }
 
 
-def expect(r, name, *, final, posts, confirmed=True, review_id=None, mark=MARK, max_delay=MAX_CONFIRM_DELAY):
-    """Common checks: final state, POSTs, and a single confirmation only once the state is visible."""
+def expect(r, name, *, final, posts, confirmed=True, mark=MARK, max_delay=MAX_CONFIRM_DELAY):
+    """Common checks: final state, POSTs, no review read, and a single confirmation only once the state is visible."""
     problems = []
     if not r["done"]:
         problems.append("run not observed or not finished")
@@ -206,12 +206,14 @@ def expect(r, name, *, final, posts, confirmed=True, review_id=None, mark=MARK, 
         problems.append(f"final sub_label {r['final']!r} != {final!r}")
     if r["posts"] != posts:
         problems.append(f"POSTs {r['posts']} != {posts}")
+    if r["review_reads"]:
+        problems.append(f"{r['review_reads']} review reads")
     conf = r["confirmations"]
     if confirmed:
         if len(conf) != 1:
             problems.append(f"{len(conf)} confirmations")
         for c in conf:
-            want = {"event_id": r["id"], "review_id": review_id, "camera": r["camera"]}
+            want = {"event_id": r["id"], "camera": r["camera"]}
             if c["payload"] != want:
                 problems.append(f"payload {c['payload']} != {want}")
             if c["qos"] != 1 or c["retain"]:
@@ -359,14 +361,14 @@ def contract_sequences(broker):
                 stored, late = seq["stored"][0], seq["message"]
                 r = evaluate(broker, stored=serialize(stored, variant), message=serialize(late, variant))
                 expect(r, f"sequence {sid} {variant}: stored version judged", final=None, posts=[])
+            # #26 still expects a review_id here: BP1 no longer reads reviews (see the confirmation contract).
             elif sid == "after_review_end":
                 r = evaluate(broker, stored=serialize(answer_of("reject"), variant),
                              review={"id": "review-ended", "camera": "garden", "end_time": 1797253990.0})
-                expect(r, f"sequence {sid} {variant}", final=MARK, posts=[MARK], review_id="review-ended")
+                expect(r, f"sequence {sid} {variant}: confirmed, review not read", final=MARK, posts=[MARK])
             elif sid == "review_missing":
                 r = evaluate(broker, stored=serialize(answer_of("reject"), variant))
-                expect(r, f"sequence {sid} {variant}: review_id null", final=MARK, posts=[MARK], review_id=None)
-                check(r["review_reads"] == 1, f"sequence {sid} {variant}: review read once", r["review_reads"])
+                expect(r, f"sequence {sid} {variant}: confirmed, review not read", final=MARK, posts=[MARK])
             elif sid == "provider_down":
                 event_id = new_id()
                 sim(1, "/_sim/reset", {})
@@ -413,24 +415,14 @@ def api_and_mqtt(broker):
     check(final is None and posts == [MARK, ""] and len(conf) == 1 and conf[0]["seen"] is None,
           "replacement then evaluated: mark removed and confirmed once", f"{final} {posts} {conf}")
 
-    review = {"id": "review-1", "camera": "garden"}
-    r = evaluate(broker, stored=reject, review=review)
-    expect(r, "review found: review_id set", final=MARK, posts=[MARK], review_id="review-1")
-    r = evaluate(broker, stored=reject, review={"id": "review-x", "camera": "front"})
-    expect(r, "review of another camera: review_id null", final=MARK, posts=[MARK], review_id=None)
-    r = evaluate(broker, stored=reject, knobs={"review_status": 500})
-    expect(r, "review lookup error (500): review_id null", final=MARK, posts=[MARK], review_id=None)
-
-    r = evaluate(broker, stored=reject)  # review absent, then available
-    sim(1, "/_sim/review", {"id": "review-later", "camera": "garden", "detections": [r["id"]]})
-    before = automations()
-    broker.publish("frigate/tracked_object_update", {"type": "description", "id": r["id"], "description": reject, "camera": "garden"})
-    settle(before)
-    time.sleep(0.2)
-    conf = broker.of(r["id"])
-    check([c["payload"]["review_id"] for c in conf] == [None, "review-later"]
-          and [x["body"]["subLabel"] for x in sim(1, "/_sim/log") if x["method"] == "POST"] == [MARK],
-          "review absent then available: null then review_id, one POST", conf)
+    # Frigate names an object's review only in {prefix}/reviews: BP1 never asks its API (404 until then).
+    r = evaluate(broker, stored=reject, review={"id": "review-1", "camera": "garden"})
+    expect(r, "review holding the object: not read, confirmation without review", final=MARK, posts=[MARK])
+    log()
+    r = evaluate(broker, stored=reject)
+    expect(r, "review not saved yet: not read", final=MARK, posts=[MARK])
+    lines = [l["message"] for l in log() if "/api/review/" in l["message"]]
+    check(not lines, "review not saved yet: no 404 warning from rest_command", lines)
 
     event_id = new_id()  # duplicate message
     sim(1, "/_sim/reset", {})
@@ -728,12 +720,12 @@ def real():
         new = broker.of(event_id)[count:]
         final = frigate_sub_label(1, event_id)
         ok = final == expect_final and len(new) == (1 if confirmed else 0) and all(
-            c["seen"] == expect_final and c["payload"] == {"event_id": event_id, "review_id": None, "camera": "front"}
+            c["seen"] == expect_final and c["payload"] == {"event_id": event_id, "camera": "front"}
             and c["qos"] == 1 and not c["retain"] and c["t"] - start <= MAX_CONFIRM_DELAY for c in new)
         delay = f" ({new[0]['t'] - start:.2f} s to confirmation)" if new else ""
         check(ok, name + delay, f"final {final!r}, confirmations {new}")
 
-    describe({"description": "Ombre", "person": False}, MARK, "reject: marked, verified, confirmed (review_id null)")
+    describe({"description": "Ombre", "person": False}, MARK, "reject: marked, verified, confirmed")
     describe({"description": "Ombre", "person": False}, MARK, "same verdict again: confirmed, already marked")
     describe({"description": "Incertain", "person": "true"}, MARK, "string \"true\": mark kept")
     describe("Une personne passe.", MARK, "plain text: mark kept")

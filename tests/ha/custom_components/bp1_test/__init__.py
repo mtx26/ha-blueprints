@@ -69,7 +69,7 @@ class FrigateSim:
         self.reviews: dict[str, dict] = {}
         self.pending: dict[str, list] = {}
         self.log: list[dict] = []
-        self.knobs = {"get_status": 200, "post_status": 200, "review_status": None,
+        self.knobs = {"get_status": 200, "post_status": 200,
                       "visible_after_reads": 0, "replace_description_after_post": None,
                       # Write applied, but the answer is lost: an error status, or a delay past the client timeout.
                       "status_after_apply": 200, "delay_after_apply": 0}
@@ -149,12 +149,11 @@ class FrigateSim:
         return web.json_response({"success": True, "message": f"Event {event_id} sub label set to {value}"})
 
     async def get_review(self, request: web.Request) -> web.Response:
+        """Frigate's route, logged so that the scenarios see BP1 never calls it."""
         event_id = request.match_info["id"]
         self.log.append({"method": "GET", "path": request.path, "bypass": "X-Cache-Bypass" in request.headers})
 
         def answer():
-            if self.knobs["review_status"]:
-                return self.knobs["review_status"], {"success": False}
             for review in self.reviews.values():
                 if event_id in review["data"]["detections"]:
                     return 200, copy.deepcopy(review)

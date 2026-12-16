@@ -43,11 +43,6 @@ async def api(request):
     status, body = 404, {"success": False, "message": "Review item not found"}
     if db["down"]:
         status, body = 500, {"success": False, "message": "down"}
-    elif path.startswith("review/event/"):
-        eid = path.removeprefix("review/event/")
-        found = [r for r in db["reviews"].values() if eid in r["data"]["detections"]]
-        if found:
-            status, body = 200, found[0]
     elif path.startswith("review/"):
         if (r := db["reviews"].get(path.removeprefix("review/"))) is not None:
             status, body = 200, r
@@ -101,7 +96,7 @@ def journal():
     lines = []
     for m in SENT:
         p = m["payload"]
-        key = (p.get("after") or {}).get("id") or p.get("review_id") or p.get("event_id") or p.get("id")
+        key = (p.get("after") or {}).get("id") or p.get("event_id") or p.get("id")
         what = p.get("type") or "evaluated"
         lines.append((m["t"], f"MQTT  {m['topic']:<45} {what:<12} {key}"))
     for c in CALLS:
@@ -170,9 +165,8 @@ def mark(inst, eid, value):
     FRIGATE[inst]["events"][eid]["sub_label"] = value
 
 
-def confirm(inst, eid, rid):
-    pub(f"{PREFIX[inst]}/blueprints/objects/evaluated",
-        {"event_id": eid, "review_id": rid, "camera": FRIGATE[inst]["events"][eid]["camera"]})
+def confirm(inst, eid):
+    pub(f"{PREFIX[inst]}/blueprints/objects/evaluated", {"event_id": eid, "camera": FRIGATE[inst]["events"][eid]["camera"]})
 
 
 # ----------------------------------------------------------------- checking
@@ -441,9 +435,9 @@ async def s07(s):
     await s.at(3)
     describe("b", "e07", {"description": "Passage", "person": True})
     await s.at(5)
-    confirm("b", "e07", "r07")
+    confirm("b", "e07")
     await s.at(5.1)
-    confirm("b", "e07", "r07")  # QoS 1 duplicate
+    confirm("b", "e07")  # QoS 1 duplicate
     await s.at(8.5)
     got = s.record("r07", "excl")
     s.check(len(got) == 1 and 4.5 <= s.t(got[0]["t"]) <= 6.5, "one send when BP1 confirms (about 5 s)")
@@ -465,21 +459,23 @@ async def s09(s):
     describe("b", "e09", {"description": "Ombre", "person": False})
     mark("b", "e09", "false_positive")
     await s.at(2)
-    confirm("b", "e09", "r09")
+    confirm("b", "e09")
     await s.at(10)
     s.record("r09", "excl")
     s.check(not pushes("r09", s.t0), "nothing sent, even after the deadline")
 
 
-@scenario("S10", "Ordre inversé : confirmation et description avant la revue", "#37 review_id nul, 404")
+@scenario("S10", "Ordre inversé : confirmation et description avant la revue",
+          "#37 objet pas encore dans une revue publiée")
 async def s10(s):
     review("b", "r10", "cam_a", [("e10", "person")], publish=False)
-    del FRIGATE["b"]["reviews"]["r10"]  # the review does not exist yet: 404
+    del FRIGATE["b"]["reviews"]["r10"]  # Frigate has not saved the object in its review yet
     describe("b", "e10", {"description": "Passage", "person": True})
     await s.at(1)
-    confirm("b", "e10", None)
+    confirm("b", "e10")
     await s.at(2)
-    s.check(any(c["path"] == "review/event/e10" and c["status"] == 404 for c in CALLS), "404 answered")
+    s.check(not [c for c in CALLS if c["t"] >= s.t0 and c["path"].startswith("review/")],
+            "no review read before its message (no 404)")
     review("b", "r10", "cam_a", [("e10", "person")])
     await s.at(4)
     got = s.record("r10", "excl")
@@ -491,23 +487,23 @@ async def s11(s):
     review("b", "r11", "cam_a", [("e11a", "person"), ("e11b", "person")])
     for e in ("e11a", "e11b"):
         describe("b", e, {"description": "Passage", "person": True})
-        confirm("b", e, "r11")
+        confirm("b", e)
     await s.at(2)
     review("b", "r11", "cam_a", [], kind="end", end=now())
     await s.at(3)
     mark("b", "e11a", "false_positive")
     describe("b", "e11a", {"description": "Ombre", "person": False})
-    confirm("b", "e11a", "r11")
+    confirm("b", "e11a")
     await s.at(5)
     s.check(loud("r11", s.t0) == ["ring"], "one person still unmarked: kept (a quiet update may show the other one)")
     mark("b", "e11b", "false_positive")
     describe("b", "e11b", {"description": "Reflet", "person": False})
-    confirm("b", "e11b", "r11")
+    confirm("b", "e11b")
     await s.at(7)
     s.check(loud("r11", s.t0) == ["ring", "withdraw"], "all marked: withdrawn")
     mark("b", "e11b", None)
     describe("b", "e11b", {"description": "Finalement une personne", "person": True})
-    confirm("b", "e11b", "r11")
+    confirm("b", "e11b")
     await s.at(9)
     s.record("r11", "excl")
     s.check(loud("r11", s.t0) == ["ring", "withdraw", "ring"], "mark lifted: examined again")
@@ -535,7 +531,7 @@ async def s13(s):
     # A person on instance b's cam_a: instance a's rule takes people on its cam_a, only the instance differs.
     review("b", "r13c", "cam_a", [("e13c", "person")])
     describe("b", "e13c", {"description": "Passage", "person": True})
-    confirm("b", "e13c", "r13c")
+    confirm("b", "e13c")
     await s.at(10)
     s.record("r13a")
     s.check(len([p for p in pushes("r13a", s.t0) if p["phone"] == "Pixel"]) == 1, "instance a notified")
@@ -600,7 +596,7 @@ async def s16(s):
             describe(inst, eid, answer, publish=False, spaced=spaced)
             review(inst, rid, "cam_a", [(eid, "person")])
             if exclusion:
-                confirm(inst, eid, rid)
+                confirm(inst, eid)
             await asyncio.sleep(2.5)
             got = [p for p in pushes(rid) if p["phone"] == "Pixel"]
             variant = "spaced" if spaced else "compact"
@@ -727,7 +723,7 @@ async def s25(s):
 async def s26(s):
     review("b", "r26", "cam_a", [("e26", "person")], severity="detection")
     describe("b", "e26", {"description": "Passage"})
-    confirm("b", "e26", "r26")
+    confirm("b", "e26")
     await s.at(2)
     review("b", "r26", "cam_a", [("e26", "person")], kind="update", severity="alert")
     await s.at(5)
@@ -749,7 +745,7 @@ async def s27(s):
         mark("b", eid, sub_label)
         describe("b", eid, {"description": "Passage", "person": sub_label is None}, publish=False)
         review("b", rid, "cam_f", [(eid, "person")])
-        confirm("b", eid, rid)
+        confirm("b", eid)
     await s.at(10)  # past the 8 s wait
     marked, clean = pushes("r27a", s.t0), pushes("r27b", s.t0)
     s.check(not [p for p in marked if p["phone"] == "Tablet"] and why("r27a", "excl_mark") == ["rejected"],
@@ -769,7 +765,7 @@ async def s28(s):
     for rid, sub_label in objects.items():  # Frigate saved the description, BP1 confirmed, the message is late
         mark("b", "e" + rid[1:], sub_label)
         describe("b", "e" + rid[1:], {"description": "Passage", "person": sub_label is None}, publish=False)
-        confirm("b", "e" + rid[1:], rid)
+        confirm("b", "e" + rid[1:])
     await s.at(4)
     for rid in objects:
         describe("b", "e" + rid[1:], FRIGATE["b"]["events"]["e" + rid[1:]]["data"]["description"])
@@ -869,6 +865,9 @@ async def main():
     print("phones:", sorted(STATE["info"]["phones"]), flush=True)
     await load_automations()
     await run()
+    # Frigate names an object's review only in its review messages: BP2 never asks by object.
+    if by_object := [c["path"] for c in CALLS if c["path"].startswith("review/event/")]:
+        FAILED.append(f"reviews looked up by object: {by_object}")
     with open(f"{OUT}/rows.json", "w") as f:
         json.dump(ROWS, f, indent=1, ensure_ascii=False)
     with open(f"{OUT}/calls.json", "w") as f:

@@ -27,8 +27,9 @@ Doubles de test :
 - **Frigate** : intégration factice (`tests/bp2/config/custom_components/frigate`,
   entités caméra avec `client_id` et `camera_name`, deux instances) et API
   simulée (`tests/bp2/runner.py`) qui suit le code de Frigate 0.18.4 :
-  `review/event/{id}` (404 si absente), `review/{id}`, `event_ids`, et le
-  cache nginx de 5 s contourné par `X-Cache-Bypass: 1`.
+  `review/{id}`, `event_ids`, et le cache nginx de 5 s contourné par
+  `X-Cache-Bypass: 1`. Le pilote échoue si BP2 cherche une revue par objet
+  (`review/event/{id}`).
 - **Téléphones** : vraies entrées `mobile_app` (Pixel Android, iPhone iOS,
   Tablet, Broken qui répond 500, NoPush sans action de notification), dont
   l'URL d'envoi pointe vers le simulateur.
@@ -37,9 +38,9 @@ Doubles de test :
   BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/34)) et lu par BP2
   (#25), et sous-étiquettes posées dans l'API simulée ; une automatisation témoin
   tient lieu de BP1 pour l'état `on`/`off`.
-- **Paquets** : les fichiers documentés (`examples/packages/frigate_api.yaml`,
-  partagé avec BP1, `examples/packages/frigate_smart_notifications.yaml`
-  et l'exemple de seconde instance), seule l'adresse de Frigate est remplacée.
+- **Paquets** : les fichiers documentés (`examples/packages/frigate_smart_notifications.yaml`
+  et l'exemple de seconde instance, sans le paquet de BP1), seule l'adresse
+  de Frigate est remplacée.
 - **Contrat [#26](https://github.com/mtx26/netvue-bridge/issues/26)** :
   `tests/fixtures/contract-26.json` (v4), rejoué en variante compacte et
   espacée ([réponse JSON attendue](bp1.fr.md#réponse-json-attendue)).
@@ -51,8 +52,8 @@ Doubles de test :
 | Sections d'entrées repliables | HA 2026.12.2 | Sections « False alarm filter » et « Advanced » repliées (BP1 : « AI verdict exceptions » et « Advanced ») | `ui_form.sh` : sections repliées, puis ouvertes pour BP1 (bureau, mobile) | — |
 | Sélecteur `object` répétable (`fields`, `multiple`, `label_field`) | HA 2026.12.2, frontend 20261125.5 | Règles ajoutées, modifiées, réordonnées, supprimées | `ui_form.sh` : règles listées, dialogue, nouvelle règle avec défauts ; S19 | Pas de duplication : copie en YAML |
 | Défauts des champs d'objet | HA 2026.12.2 | Appliqués par le formulaire seulement | `ui_form.sh` (règle YAML sans clé : champ vide ; nouvelle règle : défauts écrits) | Le blueprint applique lui-même chaque défaut |
-| Lecture des revues et événements | Intégration Frigate 5.16.0 | Aucune action de lecture | — | `rest_command` (paquets `frigate_api.yaml`, `frigate_smart_notifications.yaml`) |
-| API Frigate | 0.18.4 (code source) | `review/event`, `review`, `event_ids`, cache nginx 5 s | Simulateur, S10, S14, S21 | Non testé contre un vrai Frigate par BP2 |
+| Lecture des revues et événements | Intégration Frigate 5.16.0 | Aucune action de lecture | — | `rest_command` (paquet `frigate_smart_notifications.yaml`) |
+| API Frigate | 0.18.4 (code source) | `review`, `event_ids`, cache nginx 5 s ; jamais `review/event` (404 tant que la revue n'a pas publié l'objet) | Simulateur, S10, S14, S21 | Non testé contre un vrai Frigate par BP2 |
 | Relais de notifications de l'intégration (`NotificationsProxyView`) | Intégration Frigate 5.16.0 (code source) | Image et aperçu de revue sans connexion ; `/vod/` exige une connexion | Charge utile, S15, S26, V1, V2 | Bouton « Video » seulement avec `review_url` (Advanced Camera Card : dernière revue de la caméra, pas forcément celle notifiée) ; jamais le clip d'un objet ; non ouvert sur un vrai téléphone |
 | `mobile_app` (tag, groupe, `clear_notification`, critique Android/iOS) | HA 2026.12.2 | Une notification par revue et téléphone | Charge utile, S03, S11, S15 | Non testé sur un vrai téléphone |
 | `ServiceNotFound` non rattrapé par `continue_on_error` | HA 2026.12.2 | Téléphone sans action de notification | S22 (téléphone NoPush) | Envoi dans `script.frigate_smart_notifications_send`, après l'état |
@@ -165,7 +166,7 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 | S07 Filtre actif : description 3 s, confirmation BP1 5 s | #25 horloge, #34 contrat | 5.0 s Pixel ring | allowed | testé |
 | S08 Filtre actif, BP1 absent | #25 no_confirmation par défaut, 8 s | 8.1 s Pixel ring | allowed | testé |
 | S09 Filtre actif, objet marqué et confirmé | #26 bp2_cases rejected | nothing sent | rejected | testé |
-| S10 Ordre inversé : confirmation et description avant la revue | #37 review_id nul, 404 | 2.0 s Pixel ring | allowed | testé |
+| S10 Ordre inversé : confirmation et description avant la revue | #37 objet pas encore dans une revue publiée, aucune lecture de revue | 2.0 s Pixel ring | allowed | testé |
 | S11 Correction tardive après la fin : retrait par appareil | #26 after_review_end, #39 retrait | 0.1 s Pixel ring; 3.0 s Pixel update; 5.0 s Pixel withdraw; 7.0 s Pixel ring | allowed | testé |
 | S12 Mode autonome : marque ignorée, jamais de retrait | #26 bp2_cases exclude_marked false | 0.0 s Pixel ring; 0.0 s iPhone ring; 0.1 s Broken ring; 2.0 s Pixel update; 2.0 s iPhone update; 2.0 s Broken update | allowed, no match | testé |
 | S13 Même caméra sur deux instances, dans les deux sens (personne de l'instance b : seule l'automatisation de b envoie) | #37 deux instances, caméras homonymes | 0.1 s Pixel ring; 0.1 s iPhone ring; 0.1 s Broken ring | allowed, no match | testé |
@@ -188,19 +189,21 @@ Home Assistant 2026.12.2 réel, Mosquitto, API Frigate simulée et téléphones 
 ## Appels à l'API simulée
 
 `calls.json` et `journal.txt` listent chaque lecture. Dernier passage :
-202 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
-vérification du cache simulé (S21), 7 réponses en erreur attendues (404 d'une
-revue pas encore créée en S10, API coupée en S14 : 5 essais au plus, puis
+198 lectures, toutes avec `X-Cache-Bypass: 1` sauf les deux de la
+vérification du cache simulé (S21), aucune recherche de revue par objet,
+5 réponses en erreur attendues (API coupée en S14 : 5 essais au plus, puis
 l'alerte classique à 8 s).
 
 ## Résultat
 
-Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-15) : 93
+Dernier passage complet (`tests/run_bp2.sh all`, 2026-12-16) : 94
 vérifications de la table de décision et 95 vérifications de bout en bout
-réussies, aucune erreur dans le journal de Home Assistant hormis les échecs
-attendus des téléphones Broken (500) et NoPush (aucune action de
-notification) et de l'arrêt voulu de S25 (script d'envoi absent), conteneurs et réseau supprimés. « Testé » signifie testé dans
-cet environnement isolé.
+réussies, mêmes envois et mêmes statuts de règles qu'avant le retrait de la
+recherche de revue par objet, aucune erreur dans le journal de Home
+Assistant hormis les échecs attendus des téléphones Broken (500) et NoPush
+(aucune action de notification) et de l'arrêt voulu de S25 (script d'envoi
+absent), conteneurs et réseau supprimés. « Testé » signifie testé dans cet
+environnement isolé.
 
 Rejeu rouge de la version précédente (`BLUEPRINT=<ancienne version>
 ONLY=... tests/run_bp2.sh e2e`, et table de décision) : B7, G1, G2, V1, V2,
@@ -208,7 +211,10 @@ S15, S22 à S26 échouent, puis passent avec la version actuelle. Versions
 modifiées pour rejeter les nouveaux scénarios : S27 échoue si BP2 ignore la
 marque réglée (`false_positive` en dur) ou prend toute sous-étiquette pour la
 marque ; S28 si la confirmation est ignorée ou effacée par le message de
-description ; S13 si les topics ignorent le préfixe de l'instance.
+description ; S13 si les topics ignorent le préfixe de l'instance. La
+version qui cherchait la revue d'un objet (`review/event/{id}`) échoue en
+S10 et au contrôle final du pilote : deux 404 pour une description et une
+confirmation arrivées avant la revue.
 
 ## Limites
 

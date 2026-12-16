@@ -12,7 +12,7 @@ Ce blueprint d'automatisation lit le verdict JSON que l'IA de Frigate enregistre
 | Intégration Frigate (Marketplace, ex-HACS) | 5.16.0 | Sélecteurs d'instance et de caméras |
 | MQTT dans Home Assistant | — | Même broker que Frigate |
 | Frigate | 0.18.4 | Descriptions IA par objet en JSON (voir ci-dessous) |
-| Paquet `rest_command` | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Lecture de l'événement et de sa revue, écriture de la sous-étiquette |
+| Paquet `rest_command` | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Lecture de l'événement, écriture de la sous-étiquette |
 
 L'intégration Frigate n'expose aucune action pour lire un événement ou modifier sa sous-étiquette. Le paquet `rest_command` est donc obligatoire, en YAML, une fois par instance Frigate.
 
@@ -23,7 +23,7 @@ L'intégration Frigate n'expose aucune action pour lire un événement ou modifi
 
 [![Importer le blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_false_positive_filter.yaml)
 
-Le port 5000 de Frigate n'est pas authentifié et doit rester interne. Le port 8971 exige un jeton JWT à durée limitée, que `rest_command` ne sait pas renouveler. Les deux commandes de lecture envoient `X-Cache-Bypass: 1` : sans cet en-tête, le nginx de Frigate 0.18.4 renvoie des réponses JSON vieilles de 5 s au plus, et BP1 jugerait une description ou une marque périmée.
+Le port 5000 de Frigate n'est pas authentifié et doit rester interne. Le port 8971 exige un jeton JWT à durée limitée, que `rest_command` ne sait pas renouveler. La commande de lecture envoie `X-Cache-Bypass: 1` : sans cet en-tête, le nginx de Frigate 0.18.4 renvoie des réponses JSON vieilles de 5 s au plus, et BP1 jugerait une description ou une marque périmée.
 
 ### Côté Frigate
 
@@ -55,7 +55,7 @@ Le formulaire est en anglais ; le tableau donne sa section, son libellé et la c
 | AI verdict exceptions (optional), repliée | Never mark when one of these keys is true | `priority_accept_fields` | `[]` | Clés JSON : une seule à `true` accepte l'objet (et retire la marque). |
 | AI verdict exceptions | Always mark when one of these keys is true | `priority_reject_fields` | `[]` | Clés JSON : une seule à `true` rejette l'objet, sauf acceptation prioritaire. |
 | Advanced, repliée | MQTT topic prefix | `mqtt_prefix` | `frigate` | `mqtt.topic_prefix` de cette instance. |
-| Advanced | REST commands name | `api_connection` | `frigate_api` | Préfixe des trois `rest_command` de cette instance : `<nom>_event`, `<nom>_review`, `<nom>_sub_label`. Minuscules, chiffres et `_` seulement. |
+| Advanced | REST commands name | `api_connection` | `frigate_api` | Préfixe des deux `rest_command` de cette instance : `<nom>_event`, `<nom>_sub_label`. Minuscules, chiffres et `_` seulement. |
 | Advanced | Sub label of a false alarm | `false_positive_label` | `false_positive` | Sous-étiquette posée. Au plus 100 caractères, ni nombre, ni espace au début ou à la fin. Saisir la même valeur dans BP2 (`false_positive_label`). |
 | Advanced | Log each decision | `debug` | `false` | Journal `info` de chaque décision, sans texte de l'IA. Pour le voir, régler `logger: logs: blueprints: info`. |
 
@@ -106,21 +106,22 @@ Contrat publié par BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/34)
 
 - **Topic** : `{mqtt_prefix}/blueprints/objects/evaluated`, avec le préfixe de l'instance (`frigate/blueprints/objects/evaluated` par défaut).
 - **QoS 1, `retain: false`.** Un abonné arrivé plus tard ne reçoit rien.
-- **Charge utile** : un objet JSON, exactement ces trois clés.
+- **Charge utile** : un objet JSON, exactement ces deux clés.
 
   ```json
-  {"event_id": "1797253886.085976-nid8x7", "review_id": "1797253880.0-abc123", "camera": "front"}
+  {"event_id": "1797253886.085976-nid8x7", "camera": "front"}
   ```
 
   | Clé | Type | Sens |
   |---|---|---|
   | `event_id` | chaîne | Identifiant Frigate de l'objet évalué |
-  | `review_id` | chaîne ou `null` | Revue de `GET /api/review/event/{id}` sur la même instance, si elle est de la même caméra et contient l'objet. `null` si elle est absente (404), pas encore créée, incohérente ou illisible. |
   | `camera` | chaîne | Nom technique Frigate de la caméra, lu dans l'événement |
+
+- **Pas d'identifiant de revue.** Frigate 0.18.4 n'enregistre la revue qui contient un objet qu'en publiant cette revue sur `{prefix}/reviews` : à son début, à certains changements (par exemple alerte, plus d'objets à la fois, sous-étiquette, première vignette) et à sa fin. Un objet qui rejoint une revue en cours attend la publication suivante ; jusque-là, `GET /api/review/event/{id}` répond 404, et toujours pour un objet qu'aucune revue ne prend (immobile, hors des zones requises). Un abonné qui a besoin de la revue lit `{prefix}/reviews`, comme BP2. Les versions précédentes envoyaient aussi `review_id`, lu par cette requête, donc souvent `null` ; BP2 ne le lit plus.
 
 - **Quand.** Après chaque évaluation dont l'état est vérifié dans Frigate : marque posée ou retirée puis relue, marque déjà correcte, verdict inconnu, autre sous-étiquette laissée par une acceptation ou une conservation. Le message part aussi pour une correction tardive, après la fin de la revue.
 - **Jamais** si l'événement est illisible ou hors périmètre, si le POST est refusé, si l'écriture n'est pas visible après dix lectures, ou si la description a changé pendant la vérification. La description suivante est alors évaluée et confirmée.
-- **Garanties pour l'abonné.** À la réception, une lecture de l'événement montre déjà l'état confirmé. Les messages peuvent arriver en double, avant la création de la revue, ou plusieurs fois pour le même objet. Ils ne contiennent ni verdict ni texte de l'IA. L'abonné relit l'état dans Frigate (`GET` avec `X-Cache-Bypass: 1`) et compare la sous-étiquette à la marque configurée.
+- **Garanties pour l'abonné.** À la réception, une lecture de l'événement montre déjà l'état confirmé. Les messages peuvent arriver en double, avant que Frigate inscrive l'objet dans une revue, ou plusieurs fois pour le même objet. Ils ne contiennent ni verdict ni texte de l'IA. L'abonné relit l'état dans Frigate (`GET` avec `X-Cache-Bypass: 1`) et compare la sous-étiquette à la marque configurée.
 - BP1 n'attend aucun accusé de réception et n'impose aucun délai. Sans abonné, le marquage fonctionne pareil.
 
 ## Limites et choix par défaut
@@ -129,7 +130,7 @@ Contrat publié par BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/34)
 - **BP1 actif.** BP1 ne publie aucun état de présence. Une automatisation désactivée n'a aucun moyen de retirer un message retenu, et un message retenu signalerait à tort un BP1 actif. BP2 détecte BP1 par un sélecteur d'entité et lit l'état `on`/`off` de l'automatisation, pas son périmètre. La marque se saisit à la main dans BP1 et dans BP2.
 - **Pas de reprise (choix de la v1).** Un redémarrage de Home Assistant, la désactivation ou la modification de l'automatisation vident la file : l'évaluation en cours et celles en attente sont perdues. Une description reçue pendant un arrêt, ou rejetée parce que la file est pleine, n'est pas rattrapée. Il n'y a aucun balayage de l'historique. La description suivante du même objet est traitée.
 - **Sous-étiquettes écrites par Frigate.** Frigate 0.18.4 écrit lui-même `sub_label` pour la reconnaissance des visages, les plaques connues, la classification des oiseaux, les déclencheurs sémantiques et la classification d'objets personnalisée. Par décision du propriétaire ([commentaire de #34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), un rejet remplace cette valeur par la marque : le nom reconnu est perdu sur un objet rejeté, et une acceptation ultérieure ne le rétablit jamais (elle ne retire que la marque). Une acceptation ou une conservation ne touche jamais une autre valeur. La reconnaissance faciale peut réécrire le nom pendant le suivi : la vérification de BP1 tombe alors en « écriture non visible », ou la marque reste effacée jusqu'à la description suivante. L'API n'a pas d'écriture conditionnelle : une écriture de Frigate entre la lecture et le POST de BP1 peut aussi être écrasée.
-- **Journal.** `rest_command` écrit un avertissement pour toute réponse HTTP ≥ 400, y compris le 404 normal d'une revue absente. On peut le masquer avec `logger: logs: homeassistant.components.rest_command: error`. BP1 journalise ses propres erreurs.
+- **Journal.** `rest_command` écrit un avertissement pour toute réponse HTTP ≥ 400, par exemple le 404 d'un événement lu sous le préfixe d'une autre instance. BP1 journalise ses propres erreurs.
 - **Interface.** Sélecteurs et validation testés par le chargement du blueprint. L'affichage du formulaire (sections, sections repliées puis ouvertes), sur bureau et sur téléphone, est capturé par `tests/bp2/ui_form.sh`, qui échoue si une section manque ou n'est pas repliée.
 
 ## Tests

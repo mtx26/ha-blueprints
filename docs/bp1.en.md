@@ -12,7 +12,7 @@ This automation blueprint reads the JSON verdict that Frigate's AI saves for eac
 | Frigate integration (Marketplace, formerly HACS) | 5.16.0 | Instance and camera selectors |
 | MQTT in Home Assistant | — | Same broker as Frigate |
 | Frigate | 0.18.4 | Per-object AI descriptions as JSON (see below) |
-| `rest_command` package | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Reads the event and its review, writes the sub label |
+| `rest_command` package | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Reads the event, writes the sub label |
 
 The Frigate integration has no action to read an event or change its sub label. The `rest_command` package is therefore required, in YAML, once per Frigate instance.
 
@@ -23,7 +23,7 @@ The Frigate integration has no action to read an event or change its sub label. 
 
 [![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_false_positive_filter.yaml)
 
-Frigate's port 5000 is unauthenticated and must stay internal. Port 8971 needs a short-lived JWT that `rest_command` cannot renew. Both read commands send `X-Cache-Bypass: 1`. Without that header, Frigate 0.18.4's nginx serves JSON answers up to 5 s old, and BP1 would judge a stale description or mark.
+Frigate's port 5000 is unauthenticated and must stay internal. Port 8971 needs a short-lived JWT that `rest_command` cannot renew. The read command sends `X-Cache-Bypass: 1`. Without that header, Frigate 0.18.4's nginx serves JSON answers up to 5 s old, and BP1 would judge a stale description or mark.
 
 ### Frigate side
 
@@ -55,7 +55,7 @@ The first column is the form's section, the second its label, the third the YAML
 | AI verdict exceptions (optional), collapsed | Never mark when one of these keys is true | `priority_accept_fields` | `[]` | JSON keys: any one at `true` accepts the object (and removes the mark). |
 | AI verdict exceptions | Always mark when one of these keys is true | `priority_reject_fields` | `[]` | JSON keys: any one at `true` rejects the object, unless a priority acceptance applies. |
 | Advanced, collapsed | MQTT topic prefix | `mqtt_prefix` | `frigate` | The instance's `mqtt.topic_prefix`. |
-| Advanced | REST commands name | `api_connection` | `frigate_api` | Name prefix of the instance's three `rest_command`: `<name>_event`, `<name>_review`, `<name>_sub_label`. Lowercase letters, digits and `_` only. |
+| Advanced | REST commands name | `api_connection` | `frigate_api` | Name prefix of the instance's two `rest_command`: `<name>_event`, `<name>_sub_label`. Lowercase letters, digits and `_` only. |
 | Advanced | Sub label of a false alarm | `false_positive_label` | `false_positive` | Sub label to set. At most 100 characters, not a number, no leading or trailing space. Type the same value in BP2 (`false_positive_label`). |
 | Advanced | Log each decision | `debug` | `false` | `info` log line for each decision, without the AI text. Shown with `logger: logs: blueprints: info`. |
 
@@ -106,21 +106,22 @@ Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/3
 
 - **Topic**: `{mqtt_prefix}/blueprints/objects/evaluated`, with the instance's prefix (`frigate/blueprints/objects/evaluated` by default).
 - **QoS 1, `retain: false`.** A later subscriber receives nothing.
-- **Payload**: a JSON object with exactly these three keys.
+- **Payload**: a JSON object with exactly these two keys.
 
   ```json
-  {"event_id": "1797253886.085976-nid8x7", "review_id": "1797253880.0-abc123", "camera": "front"}
+  {"event_id": "1797253886.085976-nid8x7", "camera": "front"}
   ```
 
   | Key | Type | Meaning |
   |---|---|---|
   | `event_id` | string | Frigate id of the evaluated object |
-  | `review_id` | string or `null` | Review from `GET /api/review/event/{id}` on the same instance, when it belongs to the same camera and holds the object. `null` when it is missing (404), not created yet, inconsistent or unreadable. |
   | `camera` | string | Frigate camera name, read from the event |
+
+- **No review id.** Frigate 0.18.4 saves which review holds an object only when it publishes that review on `{prefix}/reviews`: at its start, at some changes (for example alert, more objects at once, sub label, first thumbnail) and at its end. An object that joins a review in progress waits for the next one; until then `GET /api/review/event/{id}` answers 404, and it always does for an object no review takes (stationary, outside the required zones). A subscriber that needs the review reads `{prefix}/reviews`, as BP2 does. Earlier versions also sent `review_id`, read with that request, so often `null`; BP2 no longer reads it.
 
 - **When.** After every evaluation whose state is verified in Frigate: mark set or removed then read back, mark already right, unknown verdict, another sub label left by an acceptance or a keep. A late correction after the review ended is confirmed too.
 - **Never** when the event is unreadable or out of scope, the POST is refused, the write is not visible after ten reads, or the description changed during verification. The next description is then evaluated and confirmed.
-- **Guarantees for the subscriber.** On receipt, reading the event already shows the confirmed state. Messages may be duplicated, arrive before the review exists, or come several times for one object. They carry no verdict and no AI text. Subscribers re-read Frigate (`GET` with `X-Cache-Bypass: 1`) and compare the sub label with the configured mark.
+- **Guarantees for the subscriber.** On receipt, reading the event already shows the confirmed state. Messages may be duplicated, arrive before Frigate lists the object in a review, or come several times for one object. They carry no verdict and no AI text. Subscribers re-read Frigate (`GET` with `X-Cache-Bypass: 1`) and compare the sub label with the configured mark.
 - BP1 waits for no acknowledgement and adds no delay. Marking works the same without subscribers.
 
 ## Limits and defaults
@@ -129,7 +130,7 @@ Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/3
 - **BP1 active.** BP1 publishes no presence state. A disabled automation could not clear a retained message, which would then wrongly report BP1 as active. BP2 detects BP1 through an entity selector and reads the automation's `on`/`off` state, not its scope. The mark is typed in both BP1 and BP2.
 - **No catch-up (v1 choice).** Restarting Home Assistant, or turning off or editing the automation, empties the queue: the running evaluation and the waiting ones are lost. BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
 - **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. By the owner's decision ([comment on #34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), a rejection replaces that value with the mark: the recognised name is lost on a rejected object, and a later acceptance never restores it (it only removes the mark). Acceptance or keep never touch another value. Face recognition may rewrite the name while the object is tracked: BP1's verification then ends as "write not visible", or the mark stays erased until the next description. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten too.
-- **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, including the normal 404 of a missing review. Hide it with `logger: logs: homeassistant.components.rest_command: error`. BP1 logs its own errors.
+- **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, for example the 404 of an event read under another instance's prefix. BP1 logs its own errors.
 - **UI.** Selectors and validation are tested by loading the blueprint. The form rendering (sections, collapsed then opened), desktop and phone sizes, is captured by `tests/bp2/ui_form.sh`, which fails if a section is missing or not collapsed.
 
 ## Tests

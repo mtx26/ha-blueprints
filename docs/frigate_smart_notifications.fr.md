@@ -22,21 +22,19 @@ Suivi : [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 - Pour les descriptions et les priorités : l'IA générative de Frigate,
   réglée pour répondre selon la [réponse JSON attendue](bp1.fr.md#réponse-json-attendue).
   Sans IA, voir **Attente** plus bas.
-- Deux paquets YAML, une seule fois (un blueprint ne peut créer ni commande
+- Un paquet YAML, une seule fois (un blueprint ne peut créer ni commande
   REST, ni capteur, ni script) :
-  - [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
-    l'accès à l'API de Frigate partagé avec le blueprint de filtrage (BP1),
-    dont BP2 utilise `frigate_api_review` ;
-  - [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml) :
-    deux lectures de plus (`frigate_api_review_id`, `frigate_api_events`),
-    l'état des notifications conservé au redémarrage
-    (`sensor.frigate_smart_notifications`) et une minuterie qui réveille
-    l'automatisation sans bloquer sa file
-    (`script.frigate_smart_notifications_timer`), le script d'envoi
-    (`script.frigate_smart_notifications_send`) et l'exclusion de
-    l'historique.
+  [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml) :
+  deux lectures de l'API de Frigate (`frigate_api_review_id`, pour une revue
+  que l'automatisation ne garde plus à la fin de sa minuterie, et
+  `frigate_api_events`), l'état des notifications conservé au redémarrage
+  (`sensor.frigate_smart_notifications`) et une minuterie qui réveille
+  l'automatisation sans bloquer sa file
+  (`script.frigate_smart_notifications_timer`), le script d'envoi
+  (`script.frigate_smart_notifications_send`) et l'exclusion de
+  l'historique. Le paquet de BP1 (`frigate_api.yaml`) n'est pas nécessaire.
 
-  Les copier dans `<config>/packages/`, activer les paquets dans
+  Le copier dans `<config>/packages/`, activer les paquets dans
   `configuration.yaml`, remplacer `http://frigate.example:5000` par l'adresse
   interne de Frigate (port 5000, jamais exposé à Internet), puis redémarrer :
 
@@ -53,8 +51,7 @@ Le paquet exclut aussi de l'historique le capteur d'état et ses événements
 (`recorder: exclude:`, fusionné avec votre configuration) : l'état dépasse la
 taille que l'historique accepte, et il est conservé par le capteur lui-même.
 
-Seconde instance Frigate : copier le bloc de `frigate_api.yaml` avec un autre
-préfixe et ajouter [`examples/frigate_smart_notifications/second_instance_package.yaml`](../examples/frigate_smart_notifications/second_instance_package.yaml),
+Seconde instance Frigate : ajouter [`examples/frigate_smart_notifications/second_instance_package.yaml`](../examples/frigate_smart_notifications/second_instance_package.yaml),
 puis créer une automatisation par instance (préfixe de connexion et préfixe
 MQTT de l'instance).
 
@@ -132,9 +129,12 @@ Exemples : [`examples/frigate_smart_notifications/`](../examples/frigate_smart_n
 `{préfixe}/blueprints/objects/evaluated` (confirmations de BP1). Ils peuvent
 arriver dans n'importe quel ordre. Chaque message relit les objets de la
 revue dans l'API (`/api/event_ids`, 50 objets au plus par revue), une fois
-pour toutes les règles. La revue
-elle-même n'est lue (`/api/review/...`) que si l'automatisation ne la connaît
-pas encore. Une revue qu'aucune règle ne concerne n'est pas conservée ; une
+pour toutes les règles. Seuls les messages de revue disent quelle revue
+contient un objet : Frigate n'enregistre ce lien qu'en les publiant, son API
+ne le connaît pas plus tôt. Une description ou une confirmation dont l'objet
+n'est encore dans aucune revue gardée attend le message de la revue qui le
+liste (la confirmation est gardée, la description est lue à ce moment). Une
+revue qu'aucune règle ne concerne n'est pas conservée ; une
 revue inconnue terminée depuis plus d'une minute n'est jamais notifiée.
 Au-delà de 30 revues gardées, les revues jamais notifiées partent d'abord.
 
@@ -220,7 +220,7 @@ Home Assistant 2026.12.2).
 | Jours et minuit | Le jour coché est celui du début de la plage (22 h-7 h le vendredi couvre samedi 3 h) | Jour civil courant |
 | Présence inconnue | Une personne indisponible n'est pas dans la zone : avec « toutes présentes », elle bloque l'envoi | La compter présente |
 | API coupée avec l'exclusion | Sans réponse ni confirmation à l'échéance, `no_confirmation` décide : `allow_unmarked` (défaut) envoie l'alerte d'un objet dont la marque est inconnue | `suspend` : rien n'est envoyé sans confirmation ni réponse (strict) |
-| Revue encore absente (404) | Attendre le message de la revue, qui la fait connaître | Relire l'API à part |
+| Objet encore dans aucune revue connue | Attendre le message de la revue qui le liste | Interroger l'API par objet : elle répond 404 jusqu'à ce que Frigate publie ce message, et toujours pour un objet qu'aucune revue ne prend, avec un avertissement au journal à chaque fois ; elle retrouvait une revue dont HA avait manqué les messages |
 
 ## Limites
 
@@ -243,7 +243,10 @@ Home Assistant 2026.12.2).
 - Aucune reprise après un redémarrage de HA (v1) : une attente ou une mise à
   jour différée en cours est abandonnée. L'état conservé évite seulement de
   sonner deux fois ; le message suivant de la revue (mise à jour, fin) la
-  traite à nouveau.
+  traite à nouveau. De même pour une revue dont les messages ont été manqués
+  (HA arrêté, automatisation désactivée ou file pleine) : elle est traitée à
+  son message suivant, au plus tard sa fin (présence plus `cutoff_time`) ; si
+  sa fin a aussi été manquée, elle n'est jamais notifiée.
 - iOS réel (15/12) : une notification de test ouvre la page `review_url` dans
   l'application et l'aperçu dans Safari. Restent à vérifier sur les appareils,
   Android compris : remplacement, retrait, son critique et `entity_id:`.

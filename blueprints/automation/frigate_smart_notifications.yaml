@@ -11,8 +11,7 @@ blueprint:
     when its priority rises and, with the Frigate AI false alarm filter
     blueprint, withdraws it when every object is a false alarm. Pick your
     Frigate instance and add a rule: the other settings are optional. Needs
-    the `examples/packages/frigate_api.yaml` and
-    `examples/packages/frigate_smart_notifications.yaml` packages. Guide:
+    the `examples/packages/frigate_smart_notifications.yaml` package. Guide:
     https://github.com/mtx26/ha-blueprints/blob/main/docs/frigate_smart_notifications.en.md
   domain: automation
   input:
@@ -341,7 +340,7 @@ blueprint:
           name: REST commands name
           description: >-
             Change only for a second Frigate: the name you gave its copy of the
-            packages (`<name>_review`, `<name>_review_id`, `<name>_events`).
+            package (`<name>_review_id`, `<name>_events`).
           default: frigate_api
           selector:
             text: {}
@@ -407,11 +406,12 @@ variables:
     {{ ns.d }}
   valid_id: "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"
   payload: "{{ trigger.payload | default('') | from_json(none) if trigger.platform == 'mqtt' else none }}"
-  # The review this run is about, when the message names it.
+  # The review this run is about, when the message names it. Only Frigate's review
+  # messages tell which review holds an object: a description or a confirmation is
+  # matched to a review already kept.
   rid: >-
     {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{{ payload.after.id | string }}
     {% elif trigger.id == 'timer' and trigger.event.data.automation == key %}{{ trigger.event.data.review_id | string }}
-    {% elif trigger.id == 'evaluated' and payload is mapping and payload.review_id %}{{ payload.review_id | string }}
     {% else %}{% endif %}
   # The object this run is about, for a description or a confirmation.
   eid: >-
@@ -473,25 +473,7 @@ actions:
           value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
       - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == store.v + 1 }}"
         timeout: 5
-  # A message about an unknown review on a camera no rule takes: nothing to read.
-  - condition: >-
-      {% set ns = namespace(ok=false) %}
-      {% for r in rules_in if r.get('enabled', true)
-                              and ((r.get('cameras') or []) | count == 0 or cams.get(msg.camera) in r.get('cameras')) %}
-        {% set ns.ok = true %}
-      {% endfor %}
-      {{ rv is mapping or msg.camera == '' or ns.ok }}
-  # The object's review, unknown here: ask Frigate (404 until the review exists, then its message comes).
-  - if: "{{ rv is not mapping and rid == '' and eid != '' }}"
-    then:
-      - action: "rest_command.{{ api }}_review"
-        data:
-          event_id: "{{ eid }}"
-        response_variable: found
-        continue_on_error: true
-      - variables:
-          api_review: "{{ found.content if found is defined and found.status == 200 and found.content is mapping else none }}"
-  # A review not kept (restart, late correction): read it.
+  # A timer's review no longer kept: read it.
   - if: "{{ rv is not mapping and rid != '' }}"
     then:
       - action: "rest_command.{{ api }}_review_id"
@@ -505,18 +487,17 @@ actions:
       rv: >-
         {% if rv is mapping %}{{ rv }}
         {% elif api_review is defined and api_review is mapping and api_review.camera | string in cams
-              and api_review.id | string is match(valid_id)
-              and (eid == '' or eid in (api_review.data.detections or [])) %}
+              and api_review.id | string is match(valid_id) %}
           {% set d = api_review.data if api_review.data is mapping else {} %}
           {{ {'phones': {}, 'sent': {}, 'camera': api_review.camera | string, 'severity': api_review.severity,
               'detections': (d.detections or []) | map('string') | select('match', valid_id) | list,
               'labels': (d.objects or []) | map('replace', '-verified', '') | unique | list,
               'start': api_review.start_time, 'end': api_review.end_time, 'seen': now_ts} }}
         {% else %}{{ none }}{% endif %}
-      rid: "{{ rid or (api_review.id | string if rv is mapping and api_review is defined and api_review is mapping else '') }}"
   - if: "{{ rv is not mapping }}"
     then:
-      # No review yet: the confirmation is kept, the review's message brings the object back.
+      # Object not in a kept review yet: the confirmation is kept, and the review's
+      # message that lists the object brings it back.
       - stop: No review for this message
   - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 }}"
   - condition: >-
