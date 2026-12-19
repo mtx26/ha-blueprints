@@ -1,6 +1,6 @@
 # Frigate – Smart notifications (BP2)
 
-[Français](frigate_smart_notifications.fr.md) · [Tests (French)](frigate_smart_notifications-tests.md)
+Blueprint: [`blueprints/automation/frigate_smart_notifications.yaml`](../blueprints/automation/frigate_smart_notifications.yaml) · [Tests](testing.md)
 
 Home Assistant blueprint that notifies Frigate reviews on phones (Companion
 app) according to repeatable rules. It works with any Frigate camera, alone or
@@ -140,6 +140,16 @@ description the alert stays classic, with no invented priority. Without
 generative AI in Frigate, turn `wait_for_ai` off in every rule; otherwise
 each notification waits `max_wait` (8 s).
 
+An alert that shows only its objects ("person") instead of the AI's sentence
+means Frigate has no description for the object: check its event in Frigate's
+**Explore**. With `tracked_object_end: false` in Frigate's
+`objects.genai.send_triggers`, Frigate describes an object only after its
+`after_significant_updates` (10 frames in motion in the
+[example configuration](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate-ai.md#example-prompt)),
+so a short pass is never described. Set `tracked_object_end: true` and keep
+`wait_for_ai` on. A description that comes after the deadline updates the
+notification, as the transitions below describe.
+
 **Objects**: with the exclusion, a marked object is skipped; without a
 confirmation at the deadline, `no_confirmation` applies. An incomplete API answer is
 never a rejection. In standalone mode marks are ignored.
@@ -241,5 +251,5 @@ timeout in Home Assistant 2026.12.2).
   hypothesis; turning `silent_updates` off avoids it.
 - Level of proof: tested in a disposable Home Assistant 2026.12.2, with a
   Frigate API simulated from Frigate 0.18.4's code, simulated phones and BP1
-  simulated by its messages ([tests, in French](frigate_smart_notifications-tests.md));
+  simulated by its messages ([tests](testing.md));
   no real Frigate, no real coupled BP1, no real phone.

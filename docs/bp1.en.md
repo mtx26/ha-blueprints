@@ -1,6 +1,6 @@
 # Frigate – AI false alarm filter (BP1)
 
-[Français](bp1.fr.md) · Blueprint: [`blueprints/automation/frigate_false_positive_filter.yaml`](../blueprints/automation/frigate_false_positive_filter.yaml)
+Blueprint: [`blueprints/automation/frigate_false_positive_filter.yaml`](../blueprints/automation/frigate_false_positive_filter.yaml)
 
 This automation blueprint reads the JSON verdict that Frigate's AI saves for each tracked object. It sets or removes the `false_positive` sub label, checks the write, then publishes an MQTT confirmation. It sends no notification. It works without Netvue Bridge and without the notification blueprint (BP2).
 
@@ -27,7 +27,7 @@ Frigate's port 5000 is unauthenticated and must stay internal. Port 8971 needs a
 
 ### Frigate side
 
-Frigate owns the provider, model, prompt and JSON schema. Each answer must follow the [expected JSON answer](#expected-json-answer). AI setup in Frigate and a prompt example: [Netvue Bridge guide](https://github.com/mtx26/netvue-bridge/blob/main/docs/en/README.md); synthetic answer set: [#26](https://github.com/mtx26/netvue-bridge/issues/26) and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
+Frigate owns the provider, model, prompt and JSON schema. Each answer must follow the [expected JSON answer](#expected-json-answer). AI setup in Frigate and a prompt example: [Netvue Bridge guide](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate-ai.md); synthetic answer set: [#26](https://github.com/mtx26/netvue-bridge/issues/26) and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
 
 ### Expected JSON answer
 
@@ -135,4 +135,4 @@ Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/3
 
 ## Tests
 
-`tests/run.sh` replays the scenarios in a disposable Home Assistant 2026.12.2, with Mosquitto and two simulated Frigate 0.18.4 APIs. Everything runs on an internal Docker network with no published port. `tests/run.sh real` runs the same setup against a real disposable Frigate 0.18.4. Details: [`tests/README.md`](../tests/README.md).
+`tests/run.sh` replays the scenarios in a disposable Home Assistant 2026.12.2, with Mosquitto and two simulated Frigate 0.18.4 APIs. Everything runs on an internal Docker network with no published port. `tests/run.sh real` runs the same setup against a real disposable Frigate 0.18.4. Details: [testing](testing.md).

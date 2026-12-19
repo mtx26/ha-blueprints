@@ -1,21 +1,35 @@
 # ha-blueprints
-Blueprints Home Assistant pour Frigate • Filtrage des faux positifs et notifications de revues
 
-| Blueprint | Rôle | Guide |
-|---|---|---|
-| [Frigate – AI false alarm filter (BP1)](blueprints/automation/frigate_false_positive_filter.yaml) | Marque ou démarque chaque objet Frigate d'après le verdict JSON de l'IA, vérifie, puis publie `{prefix}/blueprints/objects/evaluated` | [Français](docs/bp1.fr.md) · [English](docs/bp1.en.md) |
-| [Frigate – Smart notifications (BP2)](blueprints/automation/frigate_smart_notifications.yaml) | Une notification par revue Frigate et par téléphone selon des règles (caméras, objets, présence, horaires, priorités lues dans la description IA) ; retrait des faux positifs marqués par BP1, facultatif | [Français](docs/frigate_smart_notifications.fr.md) · [English](docs/frigate_smart_notifications.en.md) |
+Home Assistant automation blueprints for Frigate: an AI false alarm filter (BP1) and smart review notifications (BP2). Each one works alone.
 
-Requis : Home Assistant 2025.4 ou plus récent pour BP1, 2026.12 ou plus récent pour BP2 ; intégration Frigate ; MQTT sur le broker de Frigate ; un paquet par blueprint : [`examples/packages/frigate_api.yaml`](examples/packages/frigate_api.yaml) pour BP1, [`examples/packages/frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml) pour BP2. Chaque blueprint fonctionne seul. Commencer par le guide du blueprint voulu. Les formulaires des blueprints sont en anglais : seule la section « Frigate » (et les règles de BP2) est ouverte, le reste est replié avec des valeurs par défaut qui conviennent à une instance Frigate laissée telle qu'installée. Pourquoi il n'y a pas un seul champ Frigate : [réponse](docs/bp1.fr.md#pourquoi-pas-un-seul-champ-frigate-).
+- BP1, AI false alarm filter: [![Import BP1 into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_false_positive_filter.yaml)
+- BP2, smart notifications: [![Import BP2 into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmtx26%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Ffrigate_smart_notifications.yaml)
 
-Mise à jour du 16/12/2026 (plus de lecture `review/event`, fin des 404 au journal) : réimporter BP2 et BP1, BP2 d'abord ou les deux ensemble. Seulement ensuite, et c'est facultatif, retirer `frigate_api_review` de `frigate_api.yaml` : un ancien BP1 s'arrêterait sans lui. Le garder ne gêne pas.
+| Blueprint | Role | Minimum Home Assistant | Package | Guide |
+|---|---|---|---|---|
+| [Frigate – AI false alarm filter (BP1)](blueprints/automation/frigate_false_positive_filter.yaml) | Marks or unmarks each Frigate object from the AI's JSON verdict, checks the write, then publishes `{prefix}/blueprints/objects/evaluated`. Sends no notification. | 2025.4.0 | [`frigate_api.yaml`](examples/packages/frigate_api.yaml) | [BP1 guide](docs/bp1.en.md) |
+| [Frigate – Smart notifications (BP2)](blueprints/automation/frigate_smart_notifications.yaml) | One notification per Frigate review and phone, following your rules (cameras, objects, presence, hours, priorities read in the AI answer). Optionally withdraws the false alarms that BP1 marks. | 2026.12.0 | [`frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml) | [BP2 guide](docs/frigate_smart_notifications.en.md) |
 
-Tests : [`tests/README.md`](tests/README.md) (BP1), [`docs/frigate_smart_notifications-tests.md`](docs/frigate_smart_notifications-tests.md) (BP2).
+Tested with Home Assistant 2026.12.2, Frigate 0.18.4, Frigate integration 5.16.0.
 
-## English
+## Install
 
-Home Assistant blueprints for Frigate: AI false positive filtering (BP1) and review notifications (BP2).
+You need the Frigate integration and MQTT in Home Assistant, on Frigate's broker.
 
-Requires Home Assistant 2025.4 or later for BP1, 2026.12 or later for BP2; the Frigate integration; MQTT on Frigate's broker; one package per blueprint: [`examples/packages/frigate_api.yaml`](examples/packages/frigate_api.yaml) for BP1, [`examples/packages/frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml) for BP2. Each blueprint works alone. Start with the guide of the blueprint you want: [BP1](docs/bp1.en.md), [BP2](docs/frigate_smart_notifications.en.md). The forms open only the "Frigate" section (and BP2's rules); the rest is collapsed, with defaults that suit a Frigate instance left as installed ([why not a single Frigate field](docs/bp1.en.md#why-not-a-single-frigate-field)). Test reports are in French.
+1. Copy the blueprint's package into `config/packages/`, enable packages in `configuration.yaml` and set Frigate's internal address in the package. The guide gives the details.
+2. Restart Home Assistant.
+3. Click the blueprint's import button above. Or go to **Settings › Automations & scenes › Blueprints › Import blueprint** and paste the blueprint's URL.
+4. Create an automation from the blueprint and pick your Frigate instance. For BP2, add a rule.
 
-Update of 2026-12-16 (no more `review/event` reads, no more 404 in the log): re-import BP2 and BP1, BP2 first or both together. Only then, and optionally, remove `frigate_api_review` from `frigate_api.yaml`: an older BP1 would stop without it. Keeping it does no harm.
+The form opens only the "Frigate" section (and BP2's rules). The other sections are collapsed: their defaults suit a Frigate instance left as installed.
+
+## Update
+
+Go to **Settings › Automations & scenes › Blueprints**, open the blueprint's menu and choose **Re-import blueprint**. Your automations keep their settings. When an update also needs a package change or an import order, its [release notes](https://github.com/mtx26/ha-blueprints/releases) say so.
+
+## Links
+
+- Guides: [BP1](docs/bp1.en.md), [BP2](docs/frigate_smart_notifications.en.md)
+- Tests: [docs/testing.md](docs/testing.md)
+- AI descriptions in Frigate: [Netvue Bridge guide](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate-ai.md)
+- [Netvue Bridge](https://github.com/mtx26/netvue-bridge): local Home Assistant integration and RTSP bridge for Netvue cameras
