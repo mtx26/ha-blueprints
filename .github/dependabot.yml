@@ -1,0 +1,15 @@
+# Weekly updates of the actions pinned by SHA, in one grouped pull request.
+# Not covered: the images that the test scripts pin (HA_IMAGE, MQTT_IMAGE,
+# FRIGATE_IMAGE), the downloads of tests/run.sh and the PyYAML pin of ci.yml.
+# Dependabot reads none of them: bump them by hand, with the README's
+# "Tested with" line.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        patterns: ["*"]

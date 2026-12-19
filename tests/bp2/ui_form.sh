@@ -6,6 +6,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 PW=$1
 OUT=${2:-$(mktemp -d "${TMPDIR:-/tmp}/bp2-ui.XXXXXX")}
 HA_IMAGE=${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.12.2}
+MQTT_IMAGE=${MQTT_IMAGE:-eclipse-mosquitto:2.1.2@sha256:6f8d8a947c506f8a2290ec65cd4bd2bc7cb4d43fb5f6271f861cb013e2ef9797}
 P=bp2-ui-$$
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/bp2-uiwork.XXXXXX")
 cleanup() {
@@ -24,7 +25,7 @@ cp "$REPO/blueprints/automation/frigate_smart_notifications.yaml" "$REPO/bluepri
 cp "$REPO/examples/packages/frigate_smart_notifications.yaml" "$C/packages/"
 docker network create --internal "$P" >/dev/null
 docker run -d --name "$P-mqtt" --network "$P" --network-alias bp2-mqtt \
-  -v "$REPO/tests/bp2/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" eclipse-mosquitto:latest >/dev/null
+  -v "$REPO/tests/bp2/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" "$MQTT_IMAGE" >/dev/null
 docker run -d --name "$P-ha" --network "$P" --network-alias bp2-ha --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$C:/config" --entrypoint python "$HA_IMAGE" -m homeassistant -c /config --skip-pip >/dev/null
 docker exec "$P-mqtt" mosquitto_sub -t bp2test/ready -C 1 -W 180 >/dev/null
