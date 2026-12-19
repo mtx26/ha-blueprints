@@ -1,4 +1,4 @@
-name: Tests
+name: CI
 
 on:
   push:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   static:
+    name: Static checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -17,10 +18,16 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install pyyaml==6.0.2
-      - run: python tests/check_static.py
-      - run: bash -n tests/run.sh && bash -n tests/run_bp2.sh
+      - name: Check every blueprint, the fixtures and the example package
+        run: python tests/check_static.py
+      # ShellCheck comes with the runner; its version is printed first.
+      - name: Lint the test scripts
+        run: |
+          shellcheck --version
+          shellcheck -S warning tests/*.sh tests/bp2/*.sh
 
-  home-assistant:
+  bp1:
+    name: BP1 scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -37,7 +44,8 @@ jobs:
           path: ${{ runner.temp }}/bp1-out/mqtt-trace.txt
           if-no-files-found: warn
 
-  home-assistant-bp2:
+  bp2:
+    name: BP2 decision table and scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
