@@ -10,7 +10,7 @@ Home Assistant automation blueprints for Frigate: an AI false alarm filter (BP1)
 | [Frigate – AI false alarm filter (BP1)](blueprints/automation/frigate_false_positive_filter.yaml) | Marks or unmarks each Frigate object from the AI's JSON verdict, checks the write, then publishes `{prefix}/blueprints/objects/evaluated`. Sends no notification. | 2025.4.0 | [`frigate_api.yaml`](examples/packages/frigate_api.yaml) | [BP1 guide](docs/bp1.en.md) |
 | [Frigate – Smart notifications (BP2)](blueprints/automation/frigate_smart_notifications.yaml) | One notification per Frigate review and phone, following your rules (cameras, objects, presence, hours, priorities read in the AI answer). Optionally withdraws the false alarms that BP1 marks. | 2026.12.0 | [`frigate_smart_notifications.yaml`](examples/packages/frigate_smart_notifications.yaml) | [BP2 guide](docs/frigate_smart_notifications.en.md) |
 
-Tested with Home Assistant 2026.12.2, Frigate 0.18.4, Frigate integration 5.16.0.
+Tested with Home Assistant 2026.12.2, Frigate 0.18.4, Frigate integration 5.16.0. Older versions are not tested, and BP2's tests simulate Frigate and its integration: see [what the tests do not cover](docs/testing.md#not-covered).
 
 ## Install
 

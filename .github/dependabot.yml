@@ -1,7 +1,8 @@
 # Weekly updates of the actions pinned by SHA, in one grouped pull request.
-# Not covered: the images that tests/*.sh pin (HA_IMAGE, MQTT_IMAGE,
-# FRIGATE_IMAGE) and the downloads of tests/run.sh. Dependabot does not read
-# shell scripts: bump them by hand, with the README's "Tested with" line.
+# Not covered: the images that the test scripts pin (HA_IMAGE, MQTT_IMAGE,
+# FRIGATE_IMAGE), the downloads of tests/run.sh and the PyYAML pin of ci.yml.
+# Dependabot reads none of them: bump them by hand, with the README's
+# "Tested with" line.
 version: 2
 updates:
   - package-ecosystem: github-actions

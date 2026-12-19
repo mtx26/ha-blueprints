@@ -326,7 +326,10 @@ Issue numbers in this table refer to
   on devices.
 - Real AI answers, from a local model or a remote provider: the answers are
   synthetic (#26).
-- A real Frigate for BP2: its API is simulated from Frigate 0.18.4's code.
+- Home Assistant versions older than 2026.12.2, down to each blueprint's
+  `min_version`.
+- A real Frigate for BP2: its API is simulated from Frigate 0.18.4's code,
+  and the Frigate integration is a fake.
 - BP1 and BP2 together in the same Home Assistant: BP2 simulates BP1 by its
   messages and marks.
 - Importing a blueprint through Home Assistant's UI: the tests copy it into
