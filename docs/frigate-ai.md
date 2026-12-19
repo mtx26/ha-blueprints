@@ -1,8 +1,8 @@
 # AI descriptions in Frigate (optional)
 
-Frigate can have a generative AI describe each tracked object; BP2 then puts
-this description in the notification, and BP1 reads its verdict (see
-[Phone alerts](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate.md#phone-alerts)). The description
+Frigate can have a generative AI describe each tracked object;
+[BP2](frigate_smart_notifications.en.md) then puts this description in the
+notification, and [BP1](bp1.en.md) reads its verdict. The description
 arrives after a few seconds of motion, once per object.
 
 The provider, the model, the described objects, the prompt and the response
