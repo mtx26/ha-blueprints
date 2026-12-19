@@ -27,7 +27,7 @@ Frigate's port 5000 is unauthenticated and must stay internal. Port 8971 needs a
 
 ### Frigate side
 
-Frigate owns the provider, model, prompt and JSON schema. Each answer must follow the [expected JSON answer](#expected-json-answer). AI setup in Frigate and a prompt example: [Netvue Bridge guide](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate-ai.md); synthetic answer set: [#26](https://github.com/mtx26/netvue-bridge/issues/26) and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
+Frigate owns the provider, model, prompt and JSON schema. Each answer must follow the [expected JSON answer](#expected-json-answer). AI setup in Frigate and a prompt example: [AI descriptions in Frigate](frigate-ai.md); synthetic answer set: [#26](https://github.com/mtx26/netvue-bridge/issues/26) and [`tests/fixtures/contract-26.json`](../tests/fixtures/contract-26.json).
 
 ### Expected JSON answer
 

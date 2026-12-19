@@ -145,7 +145,7 @@ means Frigate has no description for the object: check its event in Frigate's
 **Explore**. With `tracked_object_end: false` in Frigate's
 `objects.genai.send_triggers`, Frigate describes an object only after its
 `after_significant_updates` (10 frames in motion in the
-[example configuration](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate-ai.md#example-prompt)),
+[example configuration](frigate-ai.md#example-prompt)),
 so a short pass is never described. Set `tracked_object_end: true` and keep
 `wait_for_ai` on. A description that comes after the deadline updates the
 notification, as the transitions below describe.
