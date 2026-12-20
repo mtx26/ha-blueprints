@@ -165,25 +165,9 @@ then, after the restart, set `reindex: false` again. Search is done in
 ## HD stream and descriptions
 
 The HD stream does not clearly improve descriptions: Frigate crops the person
-from the detection images, and it is motion blur, not resolution, that limits
-details. Detecting on the HD stream at 1280×720 does, however, give sharper
-notification snapshots and sees smaller objects. Measured: decoding the HD
-stream costs 8% of one core per camera against 1% for the substream, and
-about 30 MB of `/dev/shm` per camera:
-
-```yaml
-cameras:
-  garage:
-    ffmpeg:
-      inputs:
-        - path: rtsp://127.0.0.1:8554/netvue_ab12cd34
-          roles: [detect, record]
-    detect:
-      width: 1280
-      height: 720
-```
-
-A camera set to "SD only" has no HD stream: it stays at 640×360.
+from the detection images, and motion blur, not resolution, limits the
+details. The HD stream setup and its measured cost are in
+[Netvue Bridge: measurements and limits](https://github.com/mtx26/netvue-bridge/blob/main/docs/frigate.md#measurements-and-limits).
 
 ## Cost
 
