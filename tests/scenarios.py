@@ -369,12 +369,12 @@ def contract_sequences(broker):
             elif sid == "review_missing":
                 r = evaluate(broker, stored=serialize(answer_of("reject"), variant))
                 expect(r, f"sequence {sid} {variant}: confirmed, review not read", final=MARK, posts=[MARK])
+            # A shared sequence whose BP1 expectation ("nothing") has no message to replay.
+            # The nearest BP1 class, an empty description, is a structure_cases row.
             elif sid == "provider_down":
-                event_id = new_id()
-                sim(1, "/_sim/reset", {})
-                sim(1, "/_sim/event", {"id": event_id, "camera": "garden"})
-                time.sleep(1.5)
-                check(not sim(1, "/_sim/log") and not broker.of(event_id), f"sequence {sid} {variant}: nothing done")
+                check(seq.get("bp1") == "nothing" and "stored" not in seq and "message" not in seq,
+                      f"sequence {sid}: still no BP1 step", seq)
+                continue
             else:
                 check(False, f"sequence {sid}", "not handled by the driver")
 

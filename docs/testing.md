@@ -176,7 +176,7 @@ stated. Shared by BP1 and BP2
 
 | Group | Cases replayed |
 |---|---|
-| `contract` | `priority_cases` (rows, key in both lists, default settings, another label `car`) with an empty initial sub label, then `false_positive`; `write_cases`, including another sub label (replaced by a rejection, left otherwise); each in `compact` and `spaced` variants. `structure_cases` with both initial states. `sequences` in both variants. |
+| `contract` | `priority_cases` (rows, key in both lists, default settings, another label `car`) with an empty initial sub label, then `false_positive`; `write_cases`, including another sub label (replaced by a rejection, left otherwise); each in `compact` and `spaced` variants. `structure_cases` with both initial states. `sequences` in both variants, except `provider_down`, whose BP1 expectation ("nothing") has no message to replay; its nearest class, an empty description, is a `structure_cases` row. |
 | `api` | nginx cache bypassed; POST visible after 3 reads; POST never visible (ten re-reads); POST refused (403); read error (500); description replaced then evaluated again; existing or not yet saved review never read (no 404 warning); duplicate message; two quick corrections; description replaced before the write is visible; POST applied but answer lost (502 or timeout), with or without a visible write; confirmation at most 5 s after the description. |
 | `scope` | Message without a camera; camera outside every scope; two instances with same-named cameras and a custom mark; wrong prefix (404); same id on both instances; mixed selection; no instance; instance unavailable then back; display name changed; entity id changed, with or without a selection; camera added later. Numeric camera name (`123`); marks `True` and `None`; mark with surrounding spaces refused; invalid camera name from MQTT never copied to the log. |
 | `consumer` | No subscriber (BP2 absent); confirmation not retained; no error in the log; decision log without the AI text. |
@@ -230,10 +230,14 @@ corrections (X), #26 set (C).
 | H10 | Saturday 12:00 | delivery outside the hours | pixel send (priority) | allowed | priority send |
 | H11 | 23:00 | hours written without quotes (22:00:00 read as seconds) | pixel send (normal) | allowed | range respected, send |
 | H12 | 12:00 | same hours, outside the range | nothing | hours | outside the hours |
+| H13 | Saturday 12:00 | delivery outside the hours, priority that does not skip the hours | nothing | hours | blocked (hours) |
 | P1 | - | "person present" required, Alice at home | nothing | presence | blocked (presence) |
 | P2 | - | delivery, Alice at home | pixel send (priority) | allowed | priority send |
 | P3 | - | Alice unavailable | pixel send (normal) | allowed | send (unknown = absent) |
 | P4 | - | "at least one present" in zone.work, Bob at work | pixel send (normal) | allowed | send |
+| P6 | - | delivery, Alice at home, priority that does not skip presence | nothing | presence | blocked (presence) |
+| P7 | - | "at least one away", Alice at home, Bob away | pixel send (normal) | allowed | send |
+| P8 | - | "at least one away", Alice and Bob at home | nothing | presence | blocked (presence) |
 | R1 | Friday | blocked rule (Monday) + allowed rule | pixel send (normal) | hours, allowed | sent by the allowed rule |
 | R2 | - | two rules at the same level | pixel send (normal) | allowed, allowed | content of the first, critical sound of the second |
 | R3 | Friday | Pixel allowed, Tablet blocked (Monday) | pixel send (normal) | allowed, hours | Pixel only |
@@ -241,6 +245,8 @@ corrections (X), #26 set (C).
 | R5 | - | marked object with delivery + another person | pixel send (normal) | allowed | normal level |
 | R6 | Friday | rule without a phone (`devices: []`) + allowed rule | pixel send (normal) | no phone, allowed | status no phone, sent by the other |
 | R7 | 0 s | normal rule first + priority rule, same phone | pixel send (priority) | allowed, allowed | priority level, content of the priority rule |
+| R8 | - | disabled rule (critical) + allowed rule | pixel send (normal) | no match, allowed | sent by the allowed rule only |
+| R9 | - | disabled rule alone | nothing | no match | nothing |
 | T1 | 0 s | normal description | pixel send (normal) | allowed | send |
 | T2 | 10 s | priority rise (delivery) | pixel ring (priority) | allowed | ring |
 | T3 | 20 s | same description again | nothing | allowed | nothing |
@@ -268,13 +274,19 @@ Checks outside the table, in the same script:
 - `V1`: without `review_url`, only the "Live" button; touching opens the
   review's preview.
 - `V2`: the "Video" button opens the camera's reviews page.
+- `V3`: touching opens the live view; the "Video" button opens the reviews
+  page.
+- `V4`: with the "Live" button off and no `review_url`, no button; touching
+  still opens the review's preview.
+- `M1` to `M4`: description hidden (the objects replace it), image hidden (no
+  `image` key), a custom sound that is not critical, and the `{objects}`,
+  `{description}` and `{level}` placeholders of the message.
 - `G1`: short `tag`, with the last 8 characters of the instance.
 - `G2`: worst case, a `tag` of 64 bytes at most.
 - `T6`: a priority is critical when the rule asks for it.
 - `T8` and `T9`: with `silent_updates` off, no ordinary update, but a
   priority rise still rings.
-- The four `structure_cases` of the #26 set (text shown), in compact and
-  spaced variants.
+- `S1` to `S8`: the eight `structure_cases` of the #26 set (text shown).
 
 ## BP2 end-to-end scenarios
 
