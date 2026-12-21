@@ -200,6 +200,15 @@ blueprint:
                         - {label: Never, value: never}
                         - {label: Priority notifications, value: priority}
                         - {label: All notifications, value: always}
+                critical_volume:
+                  label: Volume of a critical notification (iOS)
+                  default: 1.0
+                  selector:
+                    number:
+                      min: 0
+                      max: 1
+                      step: 0.05
+                      mode: slider
                 show_image:
                   label: Show an image
                   default: true
@@ -229,12 +238,32 @@ blueprint:
                   default: true
                   selector:
                     boolean: {}
+                video_button_label:
+                  label: Video button label
+                  default: Video
+                  selector:
+                    text: {}
+                live_button_label:
+                  label: Live button label
+                  default: Live
+                  selector:
+                    text: {}
                 title:
                   label: Title (empty = automatic; {camera} {objects} {description} {level})
                   selector:
                     text: {}
                 message:
                   label: Message (empty = automatic; same placeholders)
+                  selector:
+                    text: {}
+                priority_label:
+                  label: "{level} of a priority notification"
+                  default: priority
+                  selector:
+                    text: {}
+                normal_label:
+                  label: "{level} of a normal notification"
+                  default: normal
                   selector:
                     text: {}
                 sound:
@@ -341,6 +370,38 @@ blueprint:
               min: 0
               max: 60
               unit_of_measurement: s
+        object_names:
+          name: Object names
+          description: >-
+            Names shown for Frigate's labels in the automatic text and in
+            {objects}, for instance `person: Personne`. A label not listed
+            keeps its Frigate name. Rules still filter on Frigate's labels.
+          default: {}
+          selector:
+            object: {}
+        notification_group:
+          name: Group the notifications
+          description: >-
+            Notifications of a group are stacked together on the phone.
+          default: camera
+          selector:
+            select:
+              options:
+                - label: One group per camera
+                  value: camera
+                - label: One group per rule
+                  value: rule
+                - label: A single group
+                  value: single
+        android_channel:
+          name: Android channel of a critical notification
+          description: >-
+            `alarm_stream` rings at the alarm volume, even in silent mode or
+            Do Not Disturb. Another name creates an ordinary channel whose
+            sound and importance you set on the phone.
+          default: alarm_stream
+          selector:
+            text: {}
         mqtt_prefix:
           name: MQTT topic prefix
           description: >-
@@ -394,6 +455,9 @@ variables:
   api: !input api_connection
   fp_label: !input false_positive_label
   review_url: !input review_url
+  object_names: !input object_names
+  notification_group: !input notification_group
+  android_channel: !input android_channel
   hide_outside: !input hide_outside_hours
   store_entity: sensor.frigate_smart_notifications
   # Prefixed: the UI writes numeric ids, and a number cannot key the state.
@@ -691,10 +755,15 @@ actions:
                                or ok | selectattr('level', 'eq', 'priority') | selectattr('rule.critical', 'defined')
                                      | selectattr('rule.critical', 'eq', 'priority') | list | count > 0 -%}
             {%- set cam_name = state_attr(cams[cam], 'friendly_name') or cam -%}
-            {%- set objs = cr.labels | join(', ') -%}
+            {#- A label is a list item, or several joined when the API did not answer: name each one. -#}
+            {%- set names = object_names if object_names is mapping else {} -%}
+            {%- set nm = namespace(l=[]) -%}
+            {%- for l in (cr.labels | join(', ')).split(', ') if l -%}{%- set nm.l = nm.l + [names.get(l, l) | string] -%}{%- endfor -%}
+            {%- set objs = nm.l | join(', ') -%}
+            {%- set level_name = (r.get('priority_label') or 'priority') if lvl == 'priority' else (r.get('normal_label') or 'normal') -%}
             {%- set text = cr.text if r.get('show_description', true) and cr.text else '' -%}
             {%- set fill = namespace(t=r.get('title') or '', m=r.get('message') or '') -%}
-            {%- for a, b in [['{camera}', cam_name], ['{objects}', objs], ['{description}', text], ['{level}', lvl]] -%}
+            {%- for a, b in [['{camera}', cam_name], ['{objects}', objs], ['{description}', text], ['{level}', level_name]] -%}
               {%- set fill.t = fill.t | replace(a, b) -%}{%- set fill.m = fill.m | replace(a, b) -%}
             {%- endfor -%}
             {%- set title = fill.t or cam_name -%}
@@ -705,9 +774,10 @@ actions:
             {%- set video = review_url | replace('{review_id}', rid) | replace('{camera}', cam) | replace('{client_id}', client_id) -%}
             {#- A relative page opens in the app; the preview GIF opens in the browser, so it is only the fallback. -#}
             {%- set tap = {'review': video or preview, 'live': live}.get(r.get('tap_action') or 'review') -%}
-            {%- set buttons = ([{'action': 'URI', 'title': 'Video', 'uri': video}] if video and video != tap and r.get('video_button', true) else [])
-                              + ([{'action': 'URI', 'title': 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
-            {%- set data = {'tag': tag, 'group': 'frigate-' ~ cam} -%}
+            {%- set buttons = ([{'action': 'URI', 'title': r.get('video_button_label') or 'Video', 'uri': video}] if video and video != tap and r.get('video_button', true) else [])
+                              + ([{'action': 'URI', 'title': r.get('live_button_label') or 'Live', 'uri': live}] if r.get('live_button', true) else []) -%}
+            {%- set group = {'rule': 'frigate-rule-' ~ cr.name, 'single': 'frigate'}.get(notification_group, 'frigate-' ~ cam) -%}
+            {%- set data = {'tag': tag, 'group': group} -%}
             {%- if r.get('show_image', true) and cr.image -%}
               {%- set data = dict(data, image='/api/frigate/' ~ client_id ~ '/notifications/' ~ cr.image ~ '/snapshot.jpg') -%}
             {%- endif -%}
@@ -716,9 +786,10 @@ actions:
             {%- set h = (title ~ '|' ~ message ~ '|' ~ (data.image | default('')) ~ '|' ~ (tap or '')) | md5 -%}
             {%- set ring = dict(data, ttl=0, priority='high') -%}
             {%- if critical -%}
-              {%- set ring = dict(ring, channel='alarm_stream',
+              {%- set ring = dict(ring, channel=android_channel or 'alarm_stream',
                                   push={'interruption-level': 'critical',
-                                        'sound': {'name': r.get('sound') or 'default', 'critical': 1, 'volume': 1.0}}) -%}
+                                        'sound': {'name': r.get('sound') or 'default', 'critical': 1,
+                                                  'volume': r.get('critical_volume', 1.0) | float(1.0)}}) -%}
             {%- elif r.get('sound') -%}{%- set ring = dict(ring, push={'sound': r.get('sound')}) -%}
             {%- endif -%}
             {%- set quiet = dict(data, alert_once=true, push={'interruption-level': 'passive'}) -%}

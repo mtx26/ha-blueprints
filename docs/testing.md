@@ -297,6 +297,10 @@ Checks outside the table, in the same script:
 - `M1` to `M4`: description hidden (the objects replace it), image hidden (no
   `image` key), a custom sound that is not critical, and the `{objects}`,
   `{description}` and `{level}` placeholders of the message.
+- `L1` to `L6`: button labels, `{level}` names, `object_names` (a label not
+  listed keeps its name; each label is named when the API did not answer),
+  `android_channel` and `critical_volume`, their defaults, and the three
+  `notification_group` values.
 - `G1`: short `tag`, with the last 8 characters of the instance.
 - `G2`: worst case, a `tag` of 64 bytes at most.
 - `T6`: a priority is critical when the rule asks for it.

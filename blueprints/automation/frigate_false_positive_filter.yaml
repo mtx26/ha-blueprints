@@ -141,21 +141,21 @@ actions:
         {% set camera = trigger.payload_json.camera | default('') | string %}
         {{ {'id': id, 'camera': camera,
             'valid': id | regex_match('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') and not id | is_number,
-            'shown': camera if camera | regex_match('^[A-Za-z0-9_-]{1,64}$') else ('nom invalide' if camera else '')} }}
+            'shown': camera if camera | regex_match('^[A-Za-z0-9_-]{1,64}$') else ('invalid name' if camera else '')} }}
       # Scope: one Frigate instance, the cameras it owns, never widened.
       scope: >-
         {% set selected = cfg_cameras if cfg_cameras is list else ([cfg_cameras] if cfg_cameras else []) %}
         {% set owners = selected | map('config_entry_id') | reject('none') | unique | list %}
         {% set instance = cfg_instance or (owners[0] if owners | count == 1 else '') %}
         {% if owners | count > 1 or (instance and owners | reject('eq', instance) | list) %}
-          {{ {'error': 'caméras de plusieurs instances Frigate'} }}
+          {{ {'error': 'cameras of several Frigate instances'} }}
         {% elif not instance or config_entry_attr(instance, 'domain') != 'frigate' %}
-          {{ {'error': 'instance Frigate absente ou introuvable'} }}
+          {{ {'error': 'Frigate instance missing or not found'} }}
         {% elif fp_label is not string or not (fp_label | trim) or fp_label != fp_label | trim
               or fp_label | length > 100 or fp_label | is_number %}
-          {{ {'error': 'sous-étiquette invalide'} }}
+          {{ {'error': 'invalid sub label'} }}
         {% elif api is not string or not (api | regex_match('^[a-z0-9_]+$')) %}
-          {{ {'error': 'nom de connexion API invalide'} }}
+          {{ {'error': 'invalid REST commands name'} }}
         {% else %}
           {% set pool = selected if selected else integration_entities('frigate') | select('match', 'camera\\.') | list %}
           {% set ns = namespace(entities={}, missing=[]) %}
@@ -173,8 +173,8 @@ actions:
         data:
           level: warning
           logger: "{{ log_name }}"
-          message: "Configuration refusée, aucune écriture : {{ scope.error }}."
-      - stop: Configuration invalide
+          message: "Configuration refused, nothing written: {{ scope.error }}."
+      - stop: Invalid configuration
 
   - if: "{{ not msg.valid or (msg.camera and msg.camera not in scope.cameras) }}"
     then:
@@ -186,10 +186,10 @@ actions:
               level: "{{ 'warning' if scope.missing else 'info' }}"
               logger: "{{ log_name }}"
               message: >-
-                Ignoré : identifiant invalide ou caméra hors périmètre
-                ({{ msg.shown or 'inconnue' }}){{ ' ; caméras choisies introuvables ou indisponibles : '
+                Ignored: invalid id or camera out of scope
+                ({{ msg.shown or 'unknown' }}){{ '; selected cameras not found or unavailable: '
                 ~ scope.missing | join(', ') if scope.missing else '' }}.
-      - stop: Hors périmètre
+      - stop: Out of scope
 
   - action: "rest_command.{{ api }}_event"
     data:
@@ -200,24 +200,24 @@ actions:
   - variables:
       event: "{{ read.content if read is defined and read.status == 200 and read.content is mapping else {} }}"
       identity_error: >-
-        {% if not event %}lecture impossible (HTTP {{ read.status if read is defined else 'erreur' }})
-        {% elif event.id != msg.id %}identifiant différent
-        {% elif event.camera not in scope.cameras %}caméra hors périmètre
-        {% elif msg.camera and msg.camera != event.camera %}caméra différente du message
+        {% if not event %}read failed (HTTP {{ read.status if read is defined else 'error' }})
+        {% elif event.id != msg.id %}different id
+        {% elif event.camera not in scope.cameras %}camera out of scope
+        {% elif msg.camera and msg.camera != event.camera %}camera differs from the message
         {% endif %}
   - if: "{{ identity_error | trim != '' }}"
     then:
       # Another automation may own this camera: out of scope is only worth a debug line.
       - variables:
-          routine: "{{ (identity_error | trim).startswith('caméra hors') and not scope.missing }}"
+          routine: "{{ (identity_error | trim).startswith('camera out of scope') and not scope.missing }}"
       - if: "{{ debug or not routine }}"
         then:
           - action: system_log.write
             data:
               level: "{{ 'info' if routine else 'warning' }}"
               logger: "{{ log_name }}"
-              message: "Objet {{ msg.id }} non traité : {{ identity_error | trim }}."
-      - stop: Identité non vérifiée
+              message: "Object {{ msg.id }} not processed: {{ identity_error | trim }}."
+      - stop: Identity not verified
 
   # The AI sentence goes to the camera's activity once Frigate confirmed the event: the text
   # is the description Frigate stored, never the MQTT message's, and the marking below runs unchanged.
@@ -247,14 +247,14 @@ actions:
           {% for key in accept_fields if key in answer and answer[key] is true %}{% set ns.accept = true %}{% endfor %}
           {% for key in reject_fields if key in answer and answer[key] is true %}{% set ns.reject = true %}{% endfor %}
           {% set verdict = answer[event.label] if event.label in answer else none %}
-          {% set decision = 'accepter' if ns.accept else ('rejeter' if ns.reject else
-             ('accepter' if verdict is true else ('rejeter' if verdict is false else 'inconnu'))) %}
+          {% set decision = 'accept' if ns.accept else ('reject' if ns.reject else
+             ('accept' if verdict is true else ('reject' if verdict is false else 'unknown'))) %}
         {% else %}
-          {% set decision = 'inconnu' %}
+          {% set decision = 'unknown' %}
         {% endif %}
         {% set current = event.sub_label or '' %}
         {# A rejection overwrites any other sub label (owner's decision, #34); acceptance removes only the mark. #}
-        {% set value = fp_label if decision == 'rejeter' and current != fp_label else ('' if decision == 'accepter' and current == fp_label else none) %}
+        {% set value = fp_label if decision == 'reject' and current != fp_label else ('' if decision == 'accept' and current == fp_label else none) %}
         {{ {'decision': decision, 'foreign': current not in ['', fp_label], 'write': value is not none,
             'value': value if value is not none else '', 'expected': current if value is none else value} }}
 
@@ -265,9 +265,9 @@ actions:
           level: info
           logger: "{{ log_name }}"
           message: >-
-            Objet {{ msg.id }} ({{ event.camera }}, {{ event.label }}) : décision {{ plan.decision }},
-            écriture {{ ('retrait' if plan.value == '' else 'marque') if plan.write else 'aucune' }}{{
-            (', sous-étiquette étrangère ' ~ ('remplacée' if plan.write else 'laissée')) if plan.foreign else '' }}.
+            Object {{ msg.id }} ({{ event.camera }}, {{ event.label }}): decision {{ plan.decision }},
+            write {{ ('removal' if plan.value == '' else 'mark') if plan.write else 'none' }}{{
+            (', foreign sub label ' ~ ('replaced' if plan.write else 'left')) if plan.foreign else '' }}.
 
   - if: "{{ plan.write }}"
     then:
@@ -284,12 +284,12 @@ actions:
             data:
               level: warning
               logger: "{{ log_name }}"
-              message: "Objet {{ msg.id }} : écriture refusée (HTTP {{ written.status }}), aucune confirmation ni nouvel essai."
-          - stop: Écriture refusée
+              message: "Object {{ msg.id }}: write refused (HTTP {{ written.status }}), no confirmation and no retry."
+          - stop: Write refused
       # Frigate applies the sub label asynchronously: confirm only once a read shows it,
       # and only then judge whether the description changed meanwhile.
       - variables:
-          state: attente
+          state: pending
       - repeat:
           sequence:
             - delay:
@@ -302,21 +302,21 @@ actions:
             - variables:
                 state: >-
                   {% set e = reread.content if reread is defined and reread.status == 200 and reread.content is mapping else {} %}
-                  {% if not e or (e.sub_label or '') != plan.expected %}attente
-                  {% elif e.data is not mapping or e.data.description != event.data.description %}remplacée
-                  {% else %}vérifiée{% endif %}
-          until: "{{ state != 'attente' or repeat.index >= 10 }}"
-      - if: "{{ state != 'vérifiée' }}"
+                  {% if not e or (e.sub_label or '') != plan.expected %}pending
+                  {% elif e.data is not mapping or e.data.description != event.data.description %}replaced
+                  {% else %}verified{% endif %}
+          until: "{{ state != 'pending' or repeat.index >= 10 }}"
+      - if: "{{ state != 'verified' }}"
         then:
           - action: system_log.write
             data:
-              level: "{{ 'info' if state == 'remplacée' else 'warning' }}"
+              level: "{{ 'info' if state == 'replaced' else 'warning' }}"
               logger: "{{ log_name }}"
               message: >-
-                Objet {{ msg.id }} : {{ 'écriture vérifiée mais description remplacée, la suivante sera évaluée'
-                if state == 'remplacée' else 'écriture non visible après 10 lectures (HTTP '
-                ~ (written.status if written is defined else 'sans réponse') ~ ')' }} ; aucune confirmation.
-          - stop: État non vérifié
+                Object {{ msg.id }}: {{ 'write verified but description replaced, the next one will be evaluated'
+                if state == 'replaced' else 'write not visible after 10 reads (HTTP '
+                ~ (written.status if written is defined else 'no answer') ~ ')' }}; no confirmation.
+          - stop: State not verified
 
   # No review id: Frigate tells which review holds an object only in {prefix}/reviews,
   # when it saves it there; until then GET /api/review/event/{id} answers 404.
