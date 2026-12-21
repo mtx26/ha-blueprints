@@ -54,12 +54,19 @@ blueprint:
                     boolean: {}
                 devices:
                   label: Phones (Companion app)
-                  required: true
                   selector:
                     device:
                       multiple: true
                       filter:
                         integration: mobile_app
+                notify_services:
+                  label: Phones through a notify action
+                  description: >-
+                    A phone reached through a notify action taking the Companion app's format, for example
+                    an intermediary that applies the home's own rules first: notify.supernotify.
+                  selector:
+                    text:
+                      multiple: true
                 cameras:
                   label: Cameras (empty = all)
                   selector:
@@ -416,6 +423,9 @@ variables:
     {% for r in rules_in %}{% for dev in r.get('devices') or [] %}
       {% set name = device_attr(dev, 'name') %}
       {% if name %}{% set ns.d = dict(ns.d, **{dev: 'notify.mobile_app_' ~ (name | slugify)}) %}{% endif %}
+    {% endfor %}{% for action in r.get('notify_services') or [] %}
+      {% set action = action | trim %}
+      {% if action is match('notify\\.[a-z0-9_]+$') %}{% set ns.d = dict(ns.d, **{action: action}) %}{% endif %}
     {% endfor %}{% endfor %}
     {{ ns.d }}
   valid_id: "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"
@@ -560,7 +570,7 @@ actions:
           {%- set i = loop.index0 -%}
           {%- set rname = r.get('name') or ('Rule ' ~ (i + 1)) -%}
           {%- set rkey = i ~ ':' ~ rname -%}
-          {%- set devs = (r.get('devices') or []) | select('in', phones) | list -%}
+          {%- set devs = ((r.get('devices') or []) + (r.get('notify_services') or []) | map('trim') | list) | select('in', phones) | list -%}
           {%- set sel = r.get('cameras') or [] -%}
           {%- set want = r.get('objects') or [] -%}
           {%- set o = namespace(rel=[], adm=[], marked=0, known=0, unsettled=0, prio=none, text=none, labels=[]) -%}
@@ -719,7 +729,9 @@ actions:
               {%- set ring = dict(ring, channel='alarm_stream',
                                   push={'interruption-level': 'critical',
                                         'sound': {'name': r.get('sound') or 'default', 'critical': 1, 'volume': 1.0}}) -%}
-            {%- elif r.get('sound') -%}{%- set ring = dict(ring, push={'sound': r.get('sound')}) -%}
+            {%- else -%}
+              {#- Said outright: an intermediary would read the Android `priority: high` as its own priority. -#}
+              {%- set ring = dict(ring, push=dict({'interruption-level': 'active'}, **({'sound': r.get('sound')} if r.get('sound') else {}))) -%}
             {%- endif -%}
             {%- set quiet = dict(data, alert_once=true, push={'interruption-level': 'passive'}) -%}
             {%- set rise = shown and lvl == 'priority' and prev.level != 'priority' and not prev.rang_priority

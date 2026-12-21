@@ -20,7 +20,9 @@ REPO = "/repo"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp"
 TZ = ZoneInfo("Europe/Paris")
 PIXEL, IPHONE, TABLET = "dev_pixel", "dev_iphone", "dev_tablet"
-PHONES = {PIXEL: "notify.mobile_app_pixel", IPHONE: "notify.mobile_app_iphone", TABLET: "notify.mobile_app_tablet"}
+RELAY = "notify.relay"
+PHONES = {PIXEL: "notify.mobile_app_pixel", IPHONE: "notify.mobile_app_iphone", TABLET: "notify.mobile_app_tablet",
+          RELAY: RELAY}
 CAMS = {"cam_a": "camera.front", "cam_b": "camera.garden", "cam_c": "camera.street"}
 ROWS: list[str] = []
 FAILED: list[str] = []
@@ -350,6 +352,14 @@ async def main():
     d = env.decide([nophone, allowed], review(), {"e1": event()}, at("2026-12-11 12:00"))
     check("R6", d["why"] == ["no phone", "allowed"] and kinds(d) == ["send"], "a rule without phone sends nothing", d)
     row("R6", "vendredi", "règle sans téléphone (`devices: []`) + règle autorisée", d, "statut no phone, envoi par l'autre")
+    relayed = rule("Relay", devices=(PIXEL,), notify_services=[" notify.relay "], objects=["person"], cooldown=0,
+                   wait_for_ai=False)
+    d = env.decide([relayed], review(), {"e1": event()}, at("2026-12-11 12:00"))
+    sent = {a["service"]: a["data"]["data"]["push"] for a in d["actions"] if a["kind"] == "send"}
+    check("R10", set(sent) == {"notify.mobile_app_pixel", RELAY}
+          and all(p == {"interruption-level": "active"} for p in sent.values()),
+          "a notify action is notified like a phone, with the normal level said outright", d)
+    row("R10", "vendredi", "téléphone + action notify (`notify_services`)", d, "envoi aux deux, niveau active")
     plain = rule("Plain", objects=["person"], cooldown=0, title="Plain", priority_fields=[])
     urgent = rule("Urgent", objects=["person"], cooldown=0, title="Urgent", priority_fields=["delivery"])
     d = env.decide([plain, urgent], review(), {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
@@ -360,7 +370,7 @@ async def main():
     off = rule("Off", objects=["person"], cooldown=0, wait_for_ai=False, title="Off", critical="always", enabled=False)
     d = env.decide([off, allowed], review(), {"e1": event()}, t0)
     check("R8", d["why"] == ["no match", "allowed"] and kinds(d) == ["send"]
-          and d["actions"][0]["data"]["title"] == "A Front door" and "push" not in d["actions"][0]["data"]["data"],
+          and d["actions"][0]["data"]["title"] == "A Front door" and d["actions"][0]["data"]["data"]["push"] == {"interruption-level": "active"},
           "a disabled rule lends neither its content nor its critical sound", d)
     row("R8", "-", "règle désactivée (critique) + règle autorisée", d, "envoi par la règle autorisée seule")
     # Waits for the AI by default: honouring `enabled` is what keeps the timer off.
@@ -407,7 +417,7 @@ async def main():
     check("M2", "image" in shown["data"] and "image" not in d["actions"][0]["data"]["data"], "image hidden: no image key", d)
     d = env.decide([dict(nowait1, sound="chime", critical="never")], review(), {"e1": event()}, t0)
     data = d["actions"][0]["data"]["data"]
-    check("M3", data.get("push") == {"sound": "chime"} and "channel" not in data, "custom sound, not critical", d)
+    check("M3", data.get("push") == {"interruption-level": "active", "sound": "chime"} and "channel" not in data, "custom sound, not critical", d)
     d = env.decide([dict(nowait1, message="{objects}: {description} ({level})")], review(),
                    {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
     check("M4", d["actions"][0]["data"]["message"] == "person: Colis (priority)",

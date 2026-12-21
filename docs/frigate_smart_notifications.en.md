@@ -93,7 +93,8 @@ needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-fie
 |---|---|---|
 | Name | `name` | required |
 | Enabled | `enabled` | on |
-| Phones (Companion app) | `devices` | required |
+| Phones (Companion app) | `devices` | empty |
+| Phones through a notify action | `notify_services` | empty; a phone reached through a notify action taking the Companion app's format, such as an intermediary (`notify.supernotify`) that applies the home's rules first |
 | Cameras | `cameras` | empty = every camera of the instance |
 | Notify for | `severities` | `[alert]` (Alerts); `detection` (Detections) |
 | Objects | `objects` | empty = all |
@@ -247,8 +248,9 @@ timeout in Home Assistant 2026.12.2).
 - HA's repeatable form adds, edits, reorders and deletes a rule, but does
   not duplicate it (copy in YAML). A new rule gets every default; a rule
   written in YAML without a key shows it empty while the blueprint applies
-  the default. A rule written in YAML without a phone (`devices: []`) loads:
-  it sends nothing (status `no phone`, test case R6).
+  the default. A rule without a phone nor a notify action loads:
+  it sends nothing (status `no phone`, test case R6). A normal alert says
+  `interruption-level: active`, so an intermediary keeps it (test case R10).
 - A camera whose entity is unavailable is not notified (the selection is
   never widened).
 - Two automations targeting the same phone and review share the
