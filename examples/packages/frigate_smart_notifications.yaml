@@ -5,7 +5,8 @@
 # then restart Home Assistant. Guide: docs/frigate_smart_notifications.en.md
 
 rest_command:
-  # Two reads of the Frigate instance. Replace http://frigate.example:5000 with
+  # Two reads of the Frigate instance, and one write for the option "Hide the
+  # alerts outside the hours". Replace http://frigate.example:5000 with
   # its internal port 5000, reachable from Home Assistant only (never exposed
   # to the Internet). Another instance: copy them with its own prefix
   # (frigate2_api_...).
@@ -21,6 +22,13 @@ rest_command:
     method: get
     headers:
       X-Cache-Bypass: "1"
+    timeout: 10
+  # The blueprint checks review_id (letters, digits, . _ -) before calling it.
+  frigate_api_reviewed:
+    url: "http://frigate.example:5000/api/reviews/viewed"
+    method: post
+    content_type: application/json
+    payload: '{"ids": ["{{ review_id }}"], "reviewed": true}'
     timeout: 10
 
 # The state is kept by the sensor itself (restored at start); its history is

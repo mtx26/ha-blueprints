@@ -110,8 +110,8 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
 - **Frigate**: a fake integration (`tests/bp2/config/custom_components/frigate`,
   camera entities with `client_id` and `camera_name`, two instances) and a
   simulated API (`tests/bp2/runner.py`) that follows Frigate 0.18.4's code:
-  `review/{id}`, `event_ids`, and the 5 s nginx cache bypassed by
-  `X-Cache-Bypass: 1`. The driver fails if BP2 looks up a review by object
+  `review/{id}`, `event_ids`, the write `reviews/viewed`, and the 5 s nginx
+  cache bypassed by `X-Cache-Bypass: 1`. The driver fails if BP2 looks up a review by object
   (`review/event/{id}`).
 - **Phones**: real `mobile_app` entries whose push URL points to the
   simulator: Pixel (Android), iPhone (iOS), Tablet, Broken (answers 500) and
@@ -158,7 +158,7 @@ stated. Shared by BP1 and BP2
 | `rest_command` with `response_variable` | `status` and `content` (decoded JSON). HTTP ≥ 400 raises no exception, with a warning. A timeout or a failed connection raises an exception, caught by `continue_on_error` | BP1 `api` and `real` groups | — |
 | Templated action name (`rest_command.{{ api }}_event`) | Accepted | Every BP1 group | — |
 | Fresh read of Frigate's API | nginx caches JSON answers for 5 s | `nginx.conf` of the 0.18.4 image; a `real` run without the header judged stale descriptions; BP1 `api` group and S21 check the header | `X-Cache-Bypass: 1` header |
-| Frigate API (0.18.4 code) | `review`, `event_ids`; never `review/event`, which answers 404 until the review has published the object | Simulator, S10, S14, S21 | BP2 is not tested against a real Frigate |
+| Frigate API (0.18.4 code) | `review`, `event_ids`; never `review/event`, which answers 404 until the review has published the object; `POST reviews/viewed` (`hide_outside_hours`), whose status is kept per user | Simulator, S10, S14, S21, S29 | BP2 is not tested against a real Frigate |
 | Delay before a `sub_label` POST applies | 0.3 to 0.5 s measured | BP1 `real` group | Bounded re-reads |
 | BP1 active, seen from BP2 | The automation's `on`/`off` state, through an entity selector; its scope is not readable | S20 | Mark typed in both BP1 and BP2 |
 | Mark shared by BP1 and BP2 | Same value typed in `false_positive_label` of both; BP2 excludes only its own mark | BP1 `scope` (writes `faux_positif`), S27 (BP2 set to `faux_positif` excludes it, BP2 set to `false_positive` does not) | — |
@@ -237,6 +237,16 @@ corrections (X), #26 set (C).
 | H11 | 23:00 | hours written without quotes (22:00:00 read as seconds) | pixel send (normal) | allowed | range respected, send |
 | H12 | 12:00 | same hours, outside the range | nothing | hours | outside the hours |
 | H13 | Saturday 12:00 | delivery outside the hours, priority that does not skip the hours | nothing | hours | blocked (hours) |
+| H14 | Saturday 12:00 | `hide_outside_hours`: ended outside the hours | nothing | hours | marked reviewed |
+| H15 | Saturday 12:00 | `hide_outside_hours`: delivery outside the hours (priority) | pixel send (priority) | allowed | not marked |
+| H16 | Friday 23:00 | `hide_outside_hours`: ended within the hours | pixel send (normal) | allowed | not marked |
+| H17 | Saturday 12:00 | `hide_outside_hours`: going on outside the hours | nothing | hours | not yet marked |
+| H18 | Saturday 12:00 | `hide_outside_hours`: already marked | nothing | hours | marked once only |
+| H19 | Saturday 12:00 | option off | nothing | hours | not marked |
+| H20 | Saturday 12:00 | `hide_outside_hours`: AI description awaited | nothing | waiting | not yet marked |
+| H21 | Saturday 12:00 | `hide_outside_hours`: another rule for another camera | nothing | hours, no match | marked reviewed |
+| H22 | Saturday 12:00 | `hide_outside_hours`: another rule notifies | pixel send (normal) | hours, allowed | not marked |
+| H23 | Saturday 12:00 | `hide_outside_hours`: notified within the hours, ended after them | nothing | hours | not marked |
 | P1 | - | "person present" required, Alice at home | nothing | presence | blocked (presence) |
 | P2 | - | delivery, Alice at home | pixel send (priority) | allowed | priority send |
 | P3 | - | Alice unavailable | pixel send (normal) | allowed | send (unknown = absent) |
@@ -333,6 +343,7 @@ scenario.
 | S26 BP1 confirmation during a detection, then promotion | #37 confirmation kept until the promotion | 2.1 s Pixel ring | allowed |
 | S27 Custom mark shared with BP1 | #41 mark `faux_positif` in BP1 and BP2 | 0.2 s Pixel ring (automation set to false_positive); nothing on Tablet (set to faux_positif), even after 8 s | rejected |
 | S28 BP1 confirmation before the description message | #37 confirmation, then description | 2.1 s Pixel ring (at the confirmation, before the description at 4 s); marked object: nothing | allowed |
+| S29 Alerts outside the hours marked reviewed in Frigate | ha-blueprints#16 `hide_outside_hours` | nothing sent; one `reviews/viewed` write at the end, none while going on or at a later message; the delivery (priority) rings and is not marked | hours |
 
 Issue numbers in this table refer to
 [netvue-bridge issues](https://github.com/mtx26/netvue-bridge/issues).

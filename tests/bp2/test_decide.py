@@ -69,13 +69,14 @@ class Env:
         self.hass, self.template = hass, template
 
     def decide(self, rules, rv, events, now, *, others=(), evaluated=None, exclusion=False,
-               policy="allow_unmarked", api_ok=True, silent=True, rid="r1", review_url="", instance="01entryfrigate"):
+               policy="allow_unmarked", api_ok=True, silent=True, rid="r1", review_url="", instance="01entryfrigate",
+               hide_outside=False):
         variables = {
             "instance": instance, "rules_in": rules, "exclusion": exclusion, "silent": silent,
             "max_wait": 8, "policy": policy, "min_interval": 2, "fp_label": "false_positive", "review_url": review_url,
             "cams": CAMS, "client_id": "frigate", "phones": PHONES, "rv": rv, "rid": rid, "events": events,
             "evaluated": evaluated or {}, "others": list(others), "now_ts": now, "api_ok": api_ok,
-            "candidate": True,
+            "candidate": True, "hide_outside": hide_outside,
         }
         return Template(self.template, self.hass).async_render(variables)
 
@@ -268,6 +269,30 @@ async def main():
                    {"e1": event(desc={"description": "Colis", "delivery": True})}, at("2026-12-12 12:00"))
     check("H13", d["why"] == ["hours"] and not d["actions"], "priority without its hours override: blocked", d)
     row("H13", "samedi 12:00", "livraison hors horaires, priorité sans dérogation aux horaires", d, "bloqué (horaires)")
+
+    # ------------------------------------------------ hide the alerts outside the hours
+    ended, noon = review(end=at("2026-12-12 11:59")), at("2026-12-12 12:00")
+    for case, rules, rv, ev, when, hide_outside, hidden, why in [
+        ("H14", [night], ended, event(), noon, True, True, "terminée hors horaires : marquée revue"),
+        ("H15", [night], ended, event(desc={"description": "Colis", "delivery": True}), noon, True, False,
+         "livraison hors horaires (priorité) : gardée"),
+        ("H16", [night], ended, event(), at("2026-12-11 23:00"), True, False, "terminée dans les horaires : gardée"),
+        ("H17", [night], review(), event(), noon, True, False, "en cours hors horaires : pas encore"),
+        ("H18", [night], dict(ended, hidden=True), event(), noon, True, False, "déjà marquée : une seule fois"),
+        ("H19", [night], ended, event(), noon, False, False, "option désactivée"),
+        ("H20", [dict(night, wait_for_ai=True)], dict(ended, t0=noon - 1), {}, noon, True, False,
+         "description IA attendue : pas encore"),
+        ("H21", [night, rule("Other", cameras=["camera.garden"], cooldown=0, wait_for_ai=False)], ended,
+         event(), noon, True, True, "autre règle sans rapport (autre caméra) : marquée revue"),
+        ("H22", [night, rule("Day", objects=["person"], cooldown=0, wait_for_ai=False)], ended, event(), noon, True,
+         False, "une autre règle notifie : gardée"),
+        ("H23", [night], dict(ended, phones={PIXEL: {"active": True, "level": "normal", "at": noon - 300}}), event(),
+         noon, True, False, "notifiée avant la fin de la plage, terminée après : gardée"),
+    ]:
+        events = {"e1": ev} if ev else {}
+        d = env.decide(rules, rv, events, when, hide_outside=hide_outside)
+        check(case, d["hide"] == hidden and (not hidden or d["review"]["hidden"]), why, d)
+        row(case, "samedi 12:00" if when == noon else "vendredi 23:00", why, d, "marquée revue" if hidden else "non marquée")
 
     # ------------------------------------------------ presence
     away = rule("Away", objects=["person"], cooldown=0, wait_for_ai=False, presence="none_present",
