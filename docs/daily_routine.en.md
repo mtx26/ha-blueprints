@@ -36,6 +36,7 @@ blueprint › Daily routine**, one automation per routine.
 | | Not after | 23:59 | No reminder from this time on, the same day. |
 | | Days | every day | Days with a reminder. The item is reset every day anyway. |
 | | Only when this person is home | (always) | No reminder while the person is away. |
+| | Only when these conditions hold | (always) | Any Home Assistant conditions, for example a night mode or a vacation switch. No reminder while one is false. |
 | Notification | Phones (Companion app) | (required) | One or more phones. |
 | | Title | the routine name | |
 | | Message | It's time. | Templates allowed. |
@@ -47,8 +48,8 @@ blueprint › Daily routine**, one automation per routine.
 - **Reminder**: at the fixed time, or at the first minute after the wake-up
   time plus the delay, the phones are notified when all of these hold:
   today is one of the days, it is before the end time, the person is home
-  (if one is chosen) and the item is not ticked. Nothing is sent later the
-  same day, even if the person comes home.
+  (if one is chosen), the extra conditions hold and the item is not ticked.
+  Nothing is sent later the same day, even if the person comes home.
 - **Notification**: the standard Companion app format, sent to
   `notify.mobile_app_<phone>`:
 
