@@ -12,8 +12,9 @@ from pathlib import Path
 
 from aiohttp import web
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import HomeAssistant
+from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_LOGBOOK_ENTRY
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 DOMAIN = "bp1_test"
@@ -256,6 +257,22 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             records.lines.clear()
         return web.json_response(lines)
 
+    # What logbook.log fires, whoever calls it: the activity entries the blueprint writes.
+    activity: list[dict] = []
+    hass.bus.async_listen(EVENT_LOGBOOK_ENTRY, callback(lambda event: activity.append(dict(event.data))))
+
+    async def logbook(request: web.Request) -> web.Response:
+        entries = list(activity)
+        if request.query.get("clear"):
+            activity.clear()
+        return web.json_response(entries)
+
+    async def token(request: web.Request) -> web.Response:
+        """An access token for Home Assistant's own REST API (logbook of one entity)."""
+        user = await hass.auth.async_create_system_user("bp1 test", group_ids=[GROUP_ID_ADMIN])
+        refresh = await hass.auth.async_create_refresh_token(user)
+        return web.json_response({"token": hass.auth.async_create_access_token(refresh)})
+
     control = web.Application()
     control.router.add_get("/_ha/ready", lambda r: web.json_response(status))
     control.router.add_post("/_ha/call", call)
@@ -263,6 +280,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     control.router.add_get("/_ha/entries", entries)
     control.router.add_post("/_ha/entity", entity)
     control.router.add_get("/_ha/log", log)
+    control.router.add_get("/_ha/logbook", logbook)
+    control.router.add_post("/_ha/token", token)
     runner = web.AppRunner(control)
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", CONTROL_PORT).start()

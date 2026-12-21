@@ -2,8 +2,9 @@
 
 Frigate can have a generative AI describe each tracked object;
 [BP2](frigate_smart_notifications.en.md) then puts this description in the
-notification, and [BP1](bp1.en.md) reads its verdict. The description
-arrives after a few seconds of motion, once per object.
+notification, and [BP1](bp1.en.md) reads its verdict and writes the sentence
+in the camera's activity. The description arrives after a few seconds of
+motion, once per object.
 
 The provider, the model, the described objects, the prompt and the response
 format are all set **in Frigate** ([Frigate GenAI

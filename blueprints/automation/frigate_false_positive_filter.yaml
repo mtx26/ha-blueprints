@@ -4,8 +4,9 @@ blueprint:
   description: >-
     Uses the JSON answer of Frigate's AI to mark each false alarm in Frigate
     (sub label `false_positive`), and to remove the mark when the AI changes
-    its mind. Sends no notification. Pick your Frigate instance and save: the
-    other settings are optional. Needs MQTT on Frigate's broker and the
+    its mind. Writes each AI sentence in the camera's activity. Sends no
+    notification. Pick your Frigate instance and save: the other settings are
+    optional. Needs MQTT on Frigate's broker and the
     `examples/packages/frigate_api.yaml` package. Guide:
     https://github.com/mtx26/ha-blueprints/blob/main/docs/bp1.en.md
   domain: automation
@@ -91,6 +92,15 @@ blueprint:
           default: false_positive
           selector:
             text:
+        camera_activity:
+          name: Write the AI sentence in the camera's activity
+          description: >-
+            One entry per AI answer in the activity (logbook) of the Frigate
+            camera: the answer's `description`, or a plain sentence. Needs
+            Home Assistant's logbook (part of `default_config`).
+          default: true
+          selector:
+            boolean:
         debug:
           name: Log each decision
           description: For troubleshooting. One `info` log line per decision, without the AI text.
@@ -124,6 +134,7 @@ actions:
       accept_fields: !input priority_accept_fields
       reject_fields: !input priority_reject_fields
       debug: !input debug
+      camera_activity: !input camera_activity
       log_name: "blueprints.frigate_false_positive_filter.{{ this.entity_id }}"
       msg: >-
         {% set id = trigger.payload_json.id | default('') | string %}
@@ -147,13 +158,13 @@ actions:
           {{ {'error': 'nom de connexion API invalide'} }}
         {% else %}
           {% set pool = selected if selected else integration_entities('frigate') | select('match', 'camera\\.') | list %}
-          {% set ns = namespace(names=[], missing=[]) %}
+          {% set ns = namespace(entities={}, missing=[]) %}
           {% for entity in pool %}
             {% set name = state_attr(entity, 'camera_name') if config_entry_id(entity) == instance else none %}
-            {% if name %}{% set ns.names = ns.names + [name] %}
+            {% if name %}{% set ns.entities = dict(ns.entities, **{name: entity}) %}
             {% elif selected %}{% set ns.missing = ns.missing + [entity] %}{% endif %}
           {% endfor %}
-          {{ {'error': '', 'cameras': ns.names, 'missing': ns.missing} }}
+          {{ {'error': '', 'cameras': ns.entities | list, 'entities': ns.entities, 'missing': ns.missing} }}
         {% endif %}
 
   - if: "{{ scope.error != '' }}"
@@ -207,6 +218,25 @@ actions:
               logger: "{{ log_name }}"
               message: "Objet {{ msg.id }} non traité : {{ identity_error | trim }}."
       - stop: Identité non vérifiée
+
+  # The AI sentence goes to the camera's activity once Frigate confirmed the event: the text
+  # is the description Frigate stored, never the MQTT message's, and the marking below runs unchanged.
+  # Same reading as BP2: the description of a JSON object, or a plain sentence; never raw JSON.
+  - variables:
+      activity: >-
+        {% set raw = event.data.description if event.data is mapping and event.data.description is string else '' %}
+        {% set raw = raw | trim %}
+        {% set j = raw | from_json('-') if raw else '-' %}
+        {% set text = j.description | trim if j is mapping and j.description is string
+           else (raw if raw and j == '-' and raw[:1] not in ['{', '[', '`'] else '') %}
+        {% set entity = scope.entities.get(event.camera, '') %}
+        {{ {'entity_id': entity, 'name': state_attr(entity, 'friendly_name') or entity, 'message': text[:1000]}
+           if camera_activity and entity and text else {} }}
+  - if: "{{ activity | count > 0 }}"
+    then:
+      # A dict keeps a sentence such as "None" or "123" as text.
+      - action: logbook.log
+        data: "{{ activity }}"
 
   - variables:
       plan: >-

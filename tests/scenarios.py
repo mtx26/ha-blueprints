@@ -3,7 +3,8 @@
 Frigate-like MQTT messages are published to the test broker; the bp1_test fixture
 simulates two Frigate 0.18.4 APIs (127.0.0.1:5000 and :5001) and exposes a control
 API (127.0.0.1:5099). Every case checks the reads, the POSTs, the final sub label
-in Frigate and the confirmations seen on {prefix}/blueprints/objects/evaluated.
+in Frigate and the confirmations seen on {prefix}/blueprints/objects/evaluated;
+the activity group checks the logbook entries written on the Frigate camera entities.
 Every message seen on the test broker is appended to /out/mqtt-trace.txt.
 """
 
@@ -13,6 +14,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import paho.mqtt.client as mqtt
@@ -57,6 +59,17 @@ def states(prefix):
 
 def log(clear=True):
     return http("GET", f"{CONTROL}/_ha/log" + ("?clear=1" if clear else ""))[1]
+
+
+def activity(clear=True):
+    """Logbook entries fired since the last clear: name, message, entity_id."""
+    return http("GET", f"{CONTROL}/_ha/logbook" + ("?clear=1" if clear else ""))[1]
+
+
+def entry(entity_id, message):
+    """The activity entry expected on a Frigate camera entity: its friendly name and the AI sentence."""
+    return {"name": states(entity_id)[entity_id]["attributes"].get("friendly_name"), "message": message,
+            "entity_id": entity_id}
 
 
 def sim(inst, path, body=None):
@@ -182,6 +195,7 @@ def evaluate(broker, *, inst=1, camera="garden", label="person", stored, before=
     if send_camera:
         msg["camera"] = camera
     before_states = automations()
+    activity()
     start = time.time()
     broker.publish(f"{PREFIX[inst]}/tracked_object_update", msg)
     done = settle(before_states, expect_run)
@@ -193,7 +207,7 @@ def evaluate(broker, *, inst=1, camera="garden", label="person", stored, before=
         "posts": [r["body"]["subLabel"] for r in requests if r["method"] == "POST"],
         "reads": sum(1 for r in requests if r["path"].startswith("/api/events/") and r["method"] == "GET"),
         "review_reads": sum(1 for r in requests if r["path"].startswith("/api/review/")),
-        "confirmations": broker.of(event_id), "camera": camera, "start": start,
+        "confirmations": broker.of(event_id), "camera": camera, "start": start, "activity": activity(),
     }
 
 
@@ -502,12 +516,15 @@ def scope_cases(broker, e1, e2):
     sim(2, "/_sim/reset", {})
     sim(2, "/_sim/event", {"id": event_id, "camera": "front", "description": reject})
     before = automations()
+    activity()
     broker.publish("frigate/tracked_object_update", {"type": "description", "id": event_id, "description": reject, "camera": "front"})
     settle(before)
     check(not [x for x in sim(1, "/_sim/log") + sim(2, "/_sim/log") if x["method"] == "POST"]
           and sim(2, f"/_sim/raw/{event_id}")["sub_label"] is None and not broker.of(event_id),
-          "message under the wrong prefix: 404 on its instance, no write anywhere")
+          "message under the wrong prefix: 404 on its instance, no write in Frigate")
     check(any("HTTP 404" in l["message"] for l in log()), "wrong prefix: warning logged")
+    got = activity()
+    check(got == [], "wrong prefix: no activity entry", got)
 
     event_id = new_id()  # same id on both instances
     for inst in (1, 2):
@@ -647,6 +664,112 @@ def reload_cases(broker, e1, e2):
     expect(r, "stopped: the next description is processed", final=MARK, posts=[MARK])
 
 
+def logbook_rest(entity_id, since, token):
+    """The entity's activity as Home Assistant's REST API lists it (logbook filtered on the entity)."""
+    start = urllib.parse.quote(time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(since)))
+    req = urllib.request.Request(f"http://127.0.0.1:8123/api/logbook/{start}?entity={entity_id}",
+                                 headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read())
+
+
+def activity_cases(broker, e1, e2):
+    print("# camera activity: one logbook entry per AI answer, on the Frigate camera entity")
+
+    def garden(text):
+        return [entry("camera.garden", text)]
+
+    def row(name, r, want, **marking):
+        if marking:
+            expect(r, f"{name}: marking unchanged", **marking)
+        check(r["done"] and r["activity"] == want, f"{name}: {want[0]['message'] if want else 'no entry'}",
+              r["activity"])
+
+    # Same reading as BP2 (#26 set): BP2's text, or no entry where BP2 keeps its classic alert text.
+    for n, raw in enumerate(CONTRACT["structure_cases"]["raw"]):
+        text = CONTRACT["structure_cases"]["bp2_text"][n]
+        row(f"structure[{n}]", evaluate(broker, stored=raw), [] if text == "classic alert text" else garden(text),
+            final=None, posts=[])
+    for variant in ("compact", "spaced"):
+        for n, case in enumerate(CONTRACT["bp2_cases"]["rows"]):
+            raw = case.get("raw") or serialize(case["answer"], variant)
+            row(f"bp2_cases[{n}] {variant}", evaluate(broker, stored=raw),
+                garden(case.get("raw") or case["answer"]["description"]))
+
+    # Decision table: sentence x option x camera x Frigate API.
+    described = serialize({"description": "  Un livreur dépose un colis.  ", "person": True}, "compact")
+    plain = "  Un chat traverse le jardin.  "
+    undescribed = serialize({"person": False}, "compact")
+    blank = serialize({"description": "   ", "person": False}, "compact")
+    r = evaluate(broker, stored=described)
+    row("JSON with a description, read ok", r, garden("Un livreur dépose un colis."), final=None, posts=[])
+    token = http("POST", f"{CONTROL}/_ha/token", {})[1]["token"]
+    lines = wait_until(lambda: [e for e in logbook_rest("camera.garden", r["start"] - 1, token)
+                                if e.get("message") == "Un livreur dépose un colis."], 15)
+    check([(e.get("entity_id"), e.get("name")) for e in lines or []] == [("camera.garden", garden("")[0]["name"])],
+          "listed once in camera.garden's activity (REST /api/logbook)", lines)
+    row("plain text, read ok", evaluate(broker, stored=plain), garden("Un chat traverse le jardin."),
+        final=None, posts=[])
+    row("JSON without a description", evaluate(broker, stored=undescribed), [], final=None, posts=[])
+    row("empty description", evaluate(broker, stored=""), [], final=None, posts=[])
+    row("JSON with a blank description", evaluate(broker, stored=blank), [], final=MARK, posts=[MARK])
+    # The entry needs Frigate's confirmation: no read, no entry, and the marking is unchanged.
+    for name, stored in (("JSON with a description", described), ("plain text", plain),
+                         ("JSON without a description", undescribed)):
+        row(f"{name}, read error (500)", evaluate(broker, stored=stored, knobs={"get_status": 500}), [],
+            final=None, posts=[], confirmed=False)
+    # The text is the description Frigate stored: a forged MQTT description is never written.
+    row("MQTT description differs from the stored one",
+        evaluate(broker, stored=described, message="Texte qui ne vient pas de Frigate."),
+        garden("Un livreur dépose un colis."), final=None, posts=[])
+    long_text = "Une personne marche. " * 80
+    row("description over 1000 characters", evaluate(broker, stored=serialize({"description": long_text}, "compact")),
+        garden(long_text.strip()[:1000]), final=None, posts=[])
+    # Sentences that read as literals stay text; a template is never rendered.
+    for text in ("None", "123", "True", "{{ 1 + 1 }} {% if %}"):
+        row(f"description {text!r}", evaluate(broker, stored=serialize({"description": text}, "compact")),
+            garden(text), final=None, posts=[])
+    row("camera outside every scope", evaluate(broker, camera="porch", stored=described), [])
+    # Without a camera in the message, the camera Frigate confirmed gets the entry.
+    row("message without a camera", evaluate(broker, camera="front", stored=described, send_camera=False),
+        [entry("camera.front", "Un livreur dépose un colis.")], final=None, posts=[])
+    row("invalid id", evaluate(broker, stored=described, event_id="-bad-id"), [])
+    check(not sim(1, "/_sim/log"), "invalid id: not read")
+    r = evaluate(broker, inst=2, camera="front", stored=described)
+    row("instance 2, homonymous camera front", r, [entry("camera.front_2", "Un livreur dépose un colis.")],
+        final=None, posts=[], mark=MARK2)
+    # The entry carries the friendly name at that time (device name + entity name with has_entity_name).
+    old_name = entry("camera.garden", "")["name"]
+    http("POST", f"{CONTROL}/_ha/entity", {"entity_id": "camera.garden", "name": "Jardin du test"})
+    r = evaluate(broker, stored=described)
+    row("display name changed: the entry takes it", r, garden("Un livreur dépose un colis."), final=None, posts=[])
+    check(r["activity"] and r["activity"][0]["name"] != old_name, "display name changed: not the old name",
+          f"{old_name!r} -> {r['activity']}")
+    http("POST", f"{CONTROL}/_ha/entity", {"entity_id": "camera.garden", "name": None})
+
+    # Option turned off: no entry, marking unchanged, read ok or not.
+    items = standard_automations(e1, e2)
+    next(a for a in items if a["id"] == "bp1_contract")["use_blueprint"]["input"]["camera_activity"] = False
+    write_automations(items)
+    reject = serialize({"description": "Une ombre bouge.", "person": False}, "compact")
+    row("option off, read ok", evaluate(broker, stored=reject), [], final=MARK, posts=[MARK])
+    row("option off, read error (500)", evaluate(broker, stored=reject, knobs={"get_status": 500}), [],
+        final=None, posts=[], confirmed=False)
+
+    # Configuration refused (mixed selection, no instance): no entry.
+    write_automations(standard_automations(e1, e2, extra=[
+        automation("bp1_mixed", cameras=["camera.front", "camera.garden_2"], api_connection="frigate2_api",
+                   mqtt_prefix="frigate2"),
+        automation("bp1_noinstance", mqtt_prefix="frigate2", api_connection="frigate2_api")]))
+    call("automation", "turn_off", {"entity_id": "automation.bp1_instance2"})
+    r = evaluate(broker, inst=2, camera="garden", stored=described)
+    row("configuration refused", r, [])
+    check(r["reads"] == 0, "configuration refused: not read", r["reads"])
+    write_automations(standard_automations(e1, e2))
+    call("automation", "turn_on", {"entity_id": "automation.bp1_instance2"})  # a reload keeps it off
+    time.sleep(2)
+
+
 def main(only=""):
     broker = Broker()
     e1, e2 = setup(broker)
@@ -654,7 +777,8 @@ def main(only=""):
     log()
     groups = {"contract": lambda: (contract_cases(broker), contract_sequences(broker)),
               "api": lambda: api_and_mqtt(broker), "scope": lambda: scope_cases(broker, e1, e2),
-              "consumer": lambda: consumer_and_logs(broker), "reload": lambda: reload_cases(broker, e1, e2)}
+              "consumer": lambda: consumer_and_logs(broker), "reload": lambda: reload_cases(broker, e1, e2),
+              "activity": lambda: activity_cases(broker, e1, e2)}
     for name, run in groups.items():
         if not only or name in only.split(","):
             run()
@@ -713,6 +837,7 @@ def real():
         text = answer if isinstance(answer, str) else serialize(answer, "spaced")
         http("POST", f"{api}/api/events/{event_id}/description", {"description": text})
         before, count, start = automations(), len(broker.of(event_id)), time.time()
+        activity()
         # Frigate saves the description, then publishes this message (it does not for the API route used above).
         broker.publish("frigate/tracked_object_update", {"type": "description", "id": event_id, "description": text, "camera": "front"})
         settle(before)
@@ -724,6 +849,9 @@ def real():
             and c["qos"] == 1 and not c["retain"] and c["t"] - start <= MAX_CONFIRM_DELAY for c in new)
         delay = f" ({new[0]['t'] - start:.2f} s to confirmation)" if new else ""
         check(ok, name + delay, f"final {final!r}, confirmations {new}")
+        sentence = answer if isinstance(answer, str) else answer["description"]
+        entries = activity()
+        check(entries == [entry("camera.front", sentence)], f"{name}: one activity entry on camera.front", entries)
 
     describe({"description": "Ombre", "person": False}, MARK, "reject: marked, verified, confirmed")
     describe({"description": "Ombre", "person": False}, MARK, "same verdict again: confirmed, already marked")
@@ -739,6 +867,13 @@ def real():
     time.sleep(2)
     check(not broker.of("1797253000.000000-nope00") and any("HTTP 404" in l["message"] for l in log()),
           "unknown event: real 404, nothing written nor confirmed")
+    activity()
+    broker.publish("frigate/tracked_object_update", {"type": "description", "id": "1797253000.000000-nope01",
+                   "description": serialize({"description": "Ombre", "person": False}, "compact"), "camera": "front"})
+    time.sleep(2)
+    entries = activity(clear=False)
+    check(entries == [] and not broker.of("1797253000.000000-nope01"),
+          "unknown event (404): no activity entry, nothing confirmed", entries)
     broker.close()
 
 

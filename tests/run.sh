@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Replays the BP1 scenarios in a disposable Home Assistant with Mosquitto and two
 # simulated Frigate 0.18.4 APIs, on an internal Docker network with no published port.
-# Usage: tests/run.sh [contract,api,scope,consumer,reload|outage]   (needs Docker; downloads two pinned files once)
+# Usage: tests/run.sh [contract,api,scope,consumer,reload,activity|outage]   (needs Docker; downloads two pinned files once)
 #        tests/run.sh real   same environment with a disposable Frigate 0.18.4 instead of the simulations
 # BP1_OUT: output directory (default: a new temporary one) for mqtt-trace.txt, the trace of the test broker.
 set -euo pipefail

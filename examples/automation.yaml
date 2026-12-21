@@ -10,4 +10,5 @@
       false_positive_label: false_positive
       priority_accept_fields: [delivery, emergency]
       priority_reject_fields: [ignore, false_alarm]
+      camera_activity: true
       debug: false

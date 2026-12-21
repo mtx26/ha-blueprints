@@ -2,7 +2,7 @@
 
 Blueprint: [`blueprints/automation/frigate_false_positive_filter.yaml`](../blueprints/automation/frigate_false_positive_filter.yaml)
 
-This automation blueprint reads the JSON verdict that Frigate's AI saves for each tracked object. It sets or removes the `false_positive` sub label, checks the write, then publishes an MQTT confirmation. It sends no notification. It works without Netvue Bridge and without the notification blueprint (BP2).
+This automation blueprint reads the JSON verdict that Frigate's AI saves for each tracked object. It sets or removes the `false_positive` sub label, checks the write, then publishes an MQTT confirmation. It also writes each AI sentence in the camera's activity. It sends no notification. It works without Netvue Bridge and without the notification blueprint (BP2).
 
 ## Requirements
 
@@ -11,6 +11,7 @@ This automation blueprint reads the JSON verdict that Frigate's AI saves for eac
 | Home Assistant | 2026.12.2 | Declared `min_version`: 2025.4 (variable scoping), untested |
 | Frigate integration (Marketplace, formerly HACS) | 5.16.0 | Instance and camera selectors |
 | MQTT in Home Assistant | — | Same broker as Frigate |
+| Activity (logbook) in Home Assistant | — | Part of `default_config`; receives the AI sentence (`camera_activity`) |
 | Frigate | 0.18.4 | Per-object AI descriptions as JSON (see below) |
 | `rest_command` package | [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml) | Reads the event, writes the sub label |
 
@@ -35,13 +36,13 @@ Contract shared by BP1 and BP2. Frigate saves the AI's answer as the object's de
 
 | Field | Read by | Meaning | Missing or invalid |
 |---|---|---|---|
-| `description` (string, required) | BP1, BP2 | Sentence shown in the notification (BP2) | Answer not conforming: BP1 keeps the object; BP2 shows only the objects, like a classic alert, with no priority |
+| `description` (string, required) | BP1, BP2 | Sentence shown in the notification (BP2) and in the camera's activity (BP1) | Answer not conforming: BP1 keeps the object; BP2 shows only the objects, like a classic alert, with no priority |
 | Exact Frigate label of the object: `person`, `car`, `dog`… (boolean) | BP1 | `false`: false positive, the object is marked; `true`: the mark is removed | No verdict: the object is kept |
 | Keys of `priority_accept_fields` and `priority_reject_fields` (booleans) | BP1 | `true` accepts or rejects the object before its label's verdict | Ignored |
 | Keys of a rule's `priority_fields`, `delivery` by default (booleans) | BP2 | `true` makes the notification a priority one | No priority |
 
 - Only JSON booleans count: `"true"`, `1` or `null` count for nothing. Keys are case-sensitive.
-- Compact or indented JSON is accepted. Invalid JSON, or JSON inside code fences, does not count: BP1 keeps the object, BP2 keeps the classic alert text. A plain sentence (not JSON) gives no verdict; BP2 shows it as is.
+- Compact or indented JSON is accepted. Invalid JSON, or JSON inside code fences, does not count: BP1 keeps the object, BP2 keeps the classic alert text. A plain sentence (not JSON) gives no verdict; BP2 and the camera's activity show it as is.
 - The MQTT message `{prefix}/tracked_object_update` (type `description`) carries neither the object's label nor its sub label: the blueprints read them from the event (`GET /api/events/{id}`).
 
 ## Inputs
@@ -57,6 +58,7 @@ The first column is the form's section, the second its label, the third the YAML
 | Advanced, collapsed | MQTT topic prefix | `mqtt_prefix` | `frigate` | The instance's `mqtt.topic_prefix`. |
 | Advanced | REST commands name | `api_connection` | `frigate_api` | Name prefix of the instance's two `rest_command`: `<name>_event`, `<name>_sub_label`. Lowercase letters, digits and `_` only. |
 | Advanced | Sub label of a false alarm | `false_positive_label` | `false_positive` | Sub label to set. At most 100 characters, not a number, no leading or trailing space. Type the same value in BP2 (`false_positive_label`). |
+| Advanced | Write the AI sentence in the camera's activity | `camera_activity` | `true` | One activity entry per AI answer on the Frigate camera entity: see [Activity](#how-it-works). Needs the logbook. |
 | Advanced | Log each decision | `debug` | `false` | `info` log line for each decision, without the AI text. Shown with `logger: logs: blueprints: info`. |
 
 Example: [`examples/automation.yaml`](../examples/automation.yaml). Only one automation should mark a given camera.
@@ -76,7 +78,24 @@ For each `{mqtt_prefix}/tracked_object_update` message of type `description`:
 
 1. **Scope.** An automation targets one instance. If the cameras come from several instances, or no instance is set, BP1 suspends every read and write and logs a warning. A selected camera that can no longer be found is left out (entity id changed, entity removed or unavailable). The selection is never widened, and a warning names the camera. The technical name comes from the `camera_name` attribute. An unavailable entity has none, so its objects are skipped. The integration marks a camera unavailable while Frigate is offline or the camera receives no frames (`camera_fps` at 0).
 2. **Read.** `GET /api/events/{id}` on the instance's connection. BP1 checks the id, the camera and its match with the message before any write. It reads the verdict from `data.description`, the saved version, never from the message, so a late old message judges the latest answer.
-3. **Decision.** First rule that applies:
+3. **Activity.** With `camera_activity` on (default), BP1 writes one entry in the activity (logbook) of the Frigate camera entity that the read confirmed, with the entity's friendly name and the sentence. The sentence comes from `data.description`, the version Frigate saved, never from the MQTT message, so a forged message cannot write in the activity. It is read as BP2 reads it: the `description` string of a JSON object, trimmed, or the trimmed text when it is not JSON and does not start with `{`, `[` or a code fence, cut at 1000 characters. Any other JSON, or an empty description, writes nothing. Nothing is written when the read fails or the identity check stops the run (out of scope, invalid id, refused configuration); the steps below run unchanged.
+
+   | Saved `description` (camera `garden`) | Entry |
+   |---|---|
+   | `{"description": "A delivery person leaves a parcel.", "person": true, "delivery": true}` | `A delivery person leaves a parcel.` |
+   | `A cat crosses the lawn.` | `A cat crosses the lawn.` |
+   | `{"person": false}`, `""`, `[...]`, fenced JSON | None |
+
+   For the first row, BP1 runs:
+
+   ```yaml
+   action: logbook.log
+   data:
+     entity_id: camera.garden
+     name: Garden # the entity's friendly name
+     message: A delivery person leaves a parcel.
+   ```
+4. **Decision.** First rule that applies:
 
    | Order | Condition | Decision |
    |---|---|---|
@@ -86,7 +105,7 @@ For each `{mqtt_prefix}/tracked_object_update` message of type `description`:
    | 4 | Otherwise, or if the description is not a JSON object with a `description` string | Keep |
 
    Only JSON booleans count: `"true"`, `1` or `null` count for nothing. Keys are case-sensitive.
-4. **Write.**
+5. **Write.**
 
    | Decision | Sub label | Action |
    |---|---|---|
@@ -95,8 +114,8 @@ For each `{mqtt_prefix}/tracked_object_update` message of type `description`:
    | Any other case | empty or the mark | Nothing |
    | Accept or keep | another value | Nothing (debug line) |
 
-5. **Verification.** Frigate applies the POST asynchronously, in about 0.3 to 0.5 s on Frigate 0.18.4. BP1 re-reads the event every 0.5 s, at most ten times, until it sees the expected value. Only then does it check that the description did not change, so the next evaluation starts from a mark already applied. A refusal (HTTP 4xx) stops at once. A 5xx error or a missing answer may hide an applied write, so BP1 re-reads in that case too. Processing stops without confirmation and without a new POST if the write never shows or the description was replaced. The new description's message triggers a new evaluation. A write applied more than 5 s after the POST's answer remains uncovered.
-6. **Confirmation.** See the contract below.
+6. **Verification.** Frigate applies the POST asynchronously, in about 0.3 to 0.5 s on Frigate 0.18.4. BP1 re-reads the event every 0.5 s, at most ten times, until it sees the expected value. Only then does it check that the description did not change, so the next evaluation starts from a mark already applied. A refusal (HTTP 4xx) stops at once. A 5xx error or a missing answer may hide an applied write, so BP1 re-reads in that case too. Processing stops without confirmation and without a new POST if the write never shows or the description was replaced. The new description's message triggers a new evaluation. A write applied more than 5 s after the POST's answer remains uncovered.
+7. **Confirmation.** See the contract below.
 
 Runs are queued (`mode: queued`, at most 100). Each run re-reads Frigate and confirms only a state it has read back.
 
@@ -130,6 +149,7 @@ Contract published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/3
 - **BP1 active.** BP1 publishes no presence state. A disabled automation could not clear a retained message, which would then wrongly report BP1 as active. BP2 detects BP1 through an entity selector and reads the automation's `on`/`off` state, not its scope. The mark is typed in both BP1 and BP2.
 - **No catch-up (v1 choice).** Restarting Home Assistant, or turning off or editing the automation, empties the queue: the running evaluation and the waiting ones are lost. BP1 does not catch up on a description received while Home Assistant is stopped, or dropped because the queue is full. There is no history scan. The next description of the same object is processed.
 - **Sub labels written by Frigate.** Frigate 0.18.4 itself writes `sub_label` for face recognition, known license plates, bird classification, semantic triggers and custom object classification. By the owner's decision ([comment on #34](https://github.com/mtx26/netvue-bridge/issues/34#issuecomment-7701655850)), a rejection replaces that value with the mark: the recognised name is lost on a rejected object, and a later acceptance never restores it (it only removes the mark). Acceptance or keep never touch another value. Face recognition may rewrite the name while the object is tracked: BP1's verification then ends as "write not visible", or the mark stays erased until the next description. The API has no conditional write: a Frigate write between BP1's read and its POST can be overwritten too.
+- **Activity.** One entry per message: a repeated message, or two automations on the same camera, write it twice. Frigate's audio transcription, when enabled, publishes the same `description` messages: what is said near the camera then goes to the activity too. The entry is dated when the queued run starts. Without the logbook (no `default_config`), turn `camera_activity` off: otherwise every run stops at `logbook.log` (action not found), before the marking.
 - **Log.** `rest_command` logs a warning for any HTTP status ≥ 400, for example the 404 of an event read under another instance's prefix. BP1 logs its own errors.
 - **UI.** Selectors and validation are tested by loading the blueprint. The form rendering (sections, collapsed then opened), desktop and phone sizes, is captured by `tests/bp2/ui_form.sh`, which fails if a section is missing or not collapsed.
 
