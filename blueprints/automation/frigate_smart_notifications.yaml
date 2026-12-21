@@ -241,6 +241,19 @@ blueprint:
                   label: Sound (iOS sound name, empty = default)
                   selector:
                     text: {}
+        hide_outside_hours:
+          name: Hide the alerts outside the hours
+          description: >-
+            Once an alert has ended outside the hours of every rule it matches,
+            never notified, marks it as reviewed in Frigate:
+            it leaves the unreviewed lists of Home Assistant, such as Advanced
+            Camera Card's, and stays in Frigate (recording, Explore). Frigate
+            keeps one review status per user: its own pages, opened with your
+            login, still show it. Needs the `<name>_reviewed` command of the
+            package.
+          default: false
+          selector:
+            boolean: {}
     false_alarms:
       name: False alarm filter (optional)
       icon: mdi:shield-check-outline
@@ -340,7 +353,7 @@ blueprint:
           name: REST commands name
           description: >-
             Change only for a second Frigate: the name you gave its copy of the
-            package (`<name>_review_id`, `<name>_events`).
+            package (`<name>_review_id`, `<name>_events`, `<name>_reviewed`).
           default: frigate_api
           selector:
             text: {}
@@ -381,6 +394,7 @@ variables:
   api: !input api_connection
   fp_label: !input false_positive_label
   review_url: !input review_url
+  hide_outside: !input hide_outside_hours
   store_entity: sensor.frigate_smart_notifications
   # Prefixed: the UI writes numeric ids, and a number cannot key the state.
   key: "{{ 'id_' ~ this.attributes.id | default(this.entity_id, true) }}"
@@ -736,9 +750,15 @@ actions:
         {%- endif -%}
         {#- A review whose objects are all marked does not hold the delay of its rules. -#}
         {%- set sent = {} if ns.any_rejected and not ns.any_allowed and not ns.any_kept else ns.sent -%}
+        {#- Hidden once, when ended and settled: outside the hours of every rule it matches, never
+            notified (the hours are judged now: one notified before its rule's end time stays). -#}
+        {%- set judged = ns.rules | rejectattr('status', 'in', ['no match', 'no phone']) | map(attribute='status') | list -%}
+        {%- set hide = hide_outside and rv.end is number and not ns.pending and not (rv.hidden | default(false))
+                       and (rv.phones or {}) | count == 0
+                       and judged | count > 0 and judged | reject('eq', 'hours') | list | count == 0 -%}
         {{ {'why': ns.rules | map(attribute='status') | list,
-            'actions': p.actions, 'timer': p.timer,
-            'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones),
+            'actions': p.actions, 'timer': p.timer, 'hide': hide,
+            'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones), hidden=(rv.hidden | default(false)) or hide,
                            retries=0 if api_ok else (rv.retries | default(0)) + 1,
                            timer=p.timer if p.timer is not none else none)} }}
   # Keep the state, bounded: reviews seen within an hour (or the longest delay), at most 30.
@@ -790,3 +810,20 @@ actions:
             variables:
               service: "{{ repeat.item.service }}"
               data: "{{ repeat.item.data }}"
+  # Last: a missing command stops the run with an error, after the state and the sends.
+  - if: "{{ d.hide }}"
+    then:
+      - action: "rest_command.{{ api }}_reviewed"
+        data:
+          review_id: "{{ rid }}"
+        response_variable: reviewed
+        continue_on_error: true
+      - if: "{{ reviewed is not defined or reviewed.status != 200 }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: blueprints.frigate_smart_notifications
+              message: >-
+                Review {{ rid }} ({{ rv.camera }}) outside the hours not hidden: Frigate answered
+                {{ reviewed.status if reviewed is defined else 'nothing' }}; not retried.

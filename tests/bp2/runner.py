@@ -55,6 +55,16 @@ async def api(request):
     return web.json_response(body, status=status)
 
 
+async def api_post(request):
+    """The only write: POST /api/reviews/viewed, as Frigate 0.18.4 accepts it."""
+    inst, path = request.match_info["inst"], request.match_info["path"]
+    body = await request.json()
+    ok = path == "reviews/viewed" and not FRIGATE[inst]["down"] and body.get("reviewed") is True
+    CALLS.append({"t": time.time(), "instance": inst, "path": path, "method": "POST", "ids": body.get("ids"),
+                  "status": 200 if ok else 500})
+    return web.json_response({"success": ok}, status=200 if ok else 500)
+
+
 async def push(request):
     body = await request.json()
     token = body.get("push_token", "")
@@ -230,6 +240,14 @@ def rule(name, devices, **kw):
     return {"name": name, "devices": devices, **kw}
 
 
+def other_day():
+    """A weekday three days away in Home Assistant's time zone: never in the hours during a run."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    day = datetime.now(ZoneInfo("Europe/Paris")) + timedelta(days=3)
+    return ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][day.weekday()]
+
+
 def automations(info, edit=False):
     ph, fr = info["phones"], info["frigate"]
     a = lambda cam: f"camera.frigate_a_{cam}"
@@ -266,6 +284,14 @@ def automations(info, edit=False):
                                      "mqtt_prefix": "frigate_b", "api_connection": "frigate_b_api",
                                      "rules": [rule("Mark", [ph["Tablet"]], cameras=["camera.frigate_b_cam_f"],
                                                     objects=["person"], cooldown=0)]}}},
+        # Hides the alerts outside its hours; its only day is neither today, yesterday nor tomorrow.
+        {"id": "hide", "alias": "BP2 hiding alerts outside the hours",
+         "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
+                           "input": {"frigate_instance": fr["frigate_a"], "hide_outside_hours": True,
+                                     "rules": [rule("Other day", [ph["Tablet"]], cameras=[a("cam_g")],
+                                                    objects=["person"], cooldown=0, wait_for_ai=False,
+                                                    days=[other_day()], start_time="00:00:00",
+                                                    end_time="00:00:00")]}}},
         # Numeric id, as the automation editor writes it; camera "5"; a phone without notify action first.
         {"id": "1765700000000", "alias": "BP2 numeric id",
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
@@ -637,7 +663,7 @@ async def s20(s):
 
 @scenario("S21", "Cache nginx de Frigate (5 s)", "lectures avec X-Cache-Bypass")
 async def s21(s):
-    fresh = [c for c in CALLS if not c.get("cached")]
+    fresh = [c for c in CALLS if not c.get("cached") and c.get("method") != "POST"]
     s.check(fresh and all(c.get("bypass") for c in fresh), f"all {len(fresh)} API reads bypass the cache")
     s.check(not any(c.get("cached") for c in CALLS), "no answer served from the cache")
     # The imitation itself: without the header, a changed answer stays stale for 5 s.
@@ -779,6 +805,29 @@ async def s28(s):
     s.record("r28a", "excl")
 
 
+def viewed(rid):
+    return [c for c in CALLS if c.get("method") == "POST" and rid in (c.get("ids") or [])]
+
+
+@scenario("S29", "Alertes hors horaires marquées revues dans Frigate", "#16 option hide_outside_hours")
+async def s29(s):
+    review("a", "r29", "cam_g", [("e29", "person")])
+    review("a", "r29p", "cam_g", [("e29p", "person")])
+    describe("a", "e29p", {"description": "Un livreur dépose un colis", "delivery": True})
+    await s.at(2)
+    s.check(not viewed("r29"), "not hidden while the alert is going on")
+    review("a", "r29", "cam_g", [], kind="end", end=now())
+    review("a", "r29p", "cam_g", [], kind="end", end=now())
+    await s.at(4)
+    review("a", "r29", "cam_g", [], kind="end", end=now())  # a later message: hidden once only
+    await s.at(6)
+    s.record("r29", "hide")
+    s.check([c["status"] for c in viewed("r29")] == [200], "ended outside the hours: marked reviewed, once")
+    s.check(not pushes("r29", s.t0), "nothing sent outside the hours")
+    s.check(not viewed("r29p") and [kind(p) for p in pushes("r29p", s.t0)] == ["ring"],
+            "priority (delivery) outside the hours: sent and kept unreviewed")
+
+
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")
 async def s17(s):
     review("a", "r17a", "cam_a", [("e17a", "person")])
@@ -851,6 +900,7 @@ async def main():
     LOOP = asyncio.get_running_loop()
     app = web.Application()
     app.router.add_get("/{inst}/api/{path:.*}", api)
+    app.router.add_post("/{inst}/api/{path:.*}", api_post)
     app.router.add_post("/push", push)
     runner = web.AppRunner(app)
     await runner.setup()

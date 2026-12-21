@@ -26,6 +26,7 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
   [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
   two reads of Frigate's API (`frigate_api_review_id`, for a review the
   automation no longer keeps when its timer ends, and `frigate_api_events`),
+  one write used only by `hide_outside_hours` (`frigate_api_reviewed`),
   the notifications' state kept across restarts
   (`sensor.frigate_smart_notifications`) and a timer that wakes the
   automation up without holding its queue
@@ -74,6 +75,7 @@ needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-fie
 |---|---|---|---|
 | Frigate | Frigate instance | `frigate_instance` | required |
 | Notification rules | Rules | `rules` | see below |
+| Notification rules | Hide the alerts outside the hours | `hide_outside_hours` | off; see **Hiding the alerts outside the hours** |
 | False alarm filter (optional), collapsed | Skip false alarms | `exclude_false_positives` | off |
 | False alarm filter | False alarm filter automation (optional) | `bp1_automation` | empty; when set, the exclusion pauses while it is not `on` |
 | False alarm filter | If the filter does not answer in time | `no_confirmation` | `allow_unmarked` (notify the objects not marked); `suspend` |
@@ -164,6 +166,20 @@ raw JSON: invalid or fenced JSON keeps the classic alert text (the objects).
 
 **Filters**: hours, presence, cooldown between notifications; a priority skips
 them according to `priority_ignores_hours`, `_presence` and `_cooldown`. The critical sound bypasses no filter.
+
+**Hiding the alerts outside the hours** (`hide_outside_hours`, off): once a
+review has ended and is settled (no wait left), if every rule it matches gave
+`hours` and no phone was notified, the automation marks it reviewed in Frigate
+(`POST /api/reviews/viewed`), once. The hours are judged when it ends: one
+notified before its rule's end time stays. It then leaves the unreviewed lists that read
+Frigate through Home Assistant, such as Advanced Camera Card's (`reviewed:
+unreviewed`, its default). A priority that skips the hours, a rule that
+notifies or another filter (presence, cooldown, false alarm) keeps it. The
+review and its recording stay in Frigate. Frigate keeps the reviewed status
+per user: the write goes through the package's connection, the internal port
+(user `anonymous`), the one the Frigate integration uses; Frigate's own pages,
+opened with a login, still list the review as unreviewed. A failed write is
+logged as a warning and not retried.
 
 **Per phone**: the highest level among the allowed rules; the content of the
 first allowed rule at that level, in the form's order; the critical sound if

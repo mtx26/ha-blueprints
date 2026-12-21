@@ -15,3 +15,9 @@ rest_command:
     headers:
       X-Cache-Bypass: "1"
     timeout: 10
+  frigate_garage_api_reviewed:
+    url: "http://frigate-garage.example:5000/api/reviews/viewed"
+    method: post
+    content_type: application/json
+    payload: '{"ids": ["{{ review_id }}"], "reviewed": true}'
+    timeout: 10
