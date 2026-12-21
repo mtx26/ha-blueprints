@@ -70,13 +70,14 @@ class Env:
 
     def decide(self, rules, rv, events, now, *, others=(), evaluated=None, exclusion=False,
                policy="allow_unmarked", api_ok=True, silent=True, rid="r1", review_url="", instance="01entryfrigate",
-               hide_outside=False):
+               hide_outside=False, object_names=None, notification_group="camera", android_channel="alarm_stream"):
         variables = {
             "instance": instance, "rules_in": rules, "exclusion": exclusion, "silent": silent,
             "max_wait": 8, "policy": policy, "min_interval": 2, "fp_label": "false_positive", "review_url": review_url,
             "cams": CAMS, "client_id": "frigate", "phones": PHONES, "rv": rv, "rid": rid, "events": events,
             "evaluated": evaluated or {}, "others": list(others), "now_ts": now, "api_ok": api_ok,
-            "candidate": True, "hide_outside": hide_outside,
+            "candidate": True, "hide_outside": hide_outside, "object_names": object_names or {},
+            "notification_group": notification_group, "android_channel": android_channel,
         }
         return Template(self.template, self.hass).async_render(variables)
 
@@ -412,6 +413,33 @@ async def main():
                    {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
     check("M4", d["actions"][0]["data"]["message"] == "person: Colis (priority)",
           "message placeholders {objects}, {description}, {level}", d)
+    # Wording and phone settings (ha-blueprints#18): defaults above, chosen values here.
+    words = dict(nowait1, objects=[], video_button_label="Vidéo", live_button_label="Direct", tap_action="live",
+                 normal_label="normale", message="{objects} ({level})")
+    d = env.decide([words], review(objects=(("e1", "person"), ("e2", "car"))), {"e1": event(), "e2": event("car")}, t0,
+                   review_url="/page", object_names={"person": "Personne"})
+    a = d["actions"][0]["data"]
+    check("L1", [b["title"] for b in a["data"]["actions"]] == ["Vidéo", "Direct"] and a["message"] == "Personne, car (normale)",
+          "button labels, {level} name, object names (unlisted label kept)", d)
+    d = env.decide([dict(nowait1, priority_label="urgent", title="{level}")], review(),
+                   {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
+    check("L2", d["actions"][0]["data"]["title"] == "urgent", "{level} name of a priority", d)
+    d = env.decide([nowait1], review(objects=(("e1", "person"), ("e2", "car"))), {}, t0 + 8, api_ok=False,
+                   object_names={"person": "Personne", "car": "Voiture"})
+    check("L3", d["actions"][0]["data"]["message"] == "Personne, Voiture",
+          "API down: each label of the review is named", d)
+    d = env.decide([dict(nowait1, critical="always", critical_volume=0.4)], review(), {"e1": event()}, t0,
+                   android_channel="frigate_critical")
+    data = d["actions"][0]["data"]["data"]
+    check("L4", data["channel"] == "frigate_critical" and data["push"]["sound"]["volume"] == 0.4,
+          "critical: chosen Android channel and iOS volume", d)
+    d = env.decide([dict(nowait1, critical="always")], review(), {"e1": event()}, t0)
+    data = d["actions"][0]["data"]["data"]
+    check("L5", data["channel"] == "alarm_stream" and data["push"]["sound"]["volume"] == 1.0 and data["group"] == "frigate-cam_a",
+          "defaults: alarm_stream, volume 1.0, one group per camera", d)
+    groups = [env.decide([nowait1], review(), {"e1": event()}, t0, notification_group=g)["actions"][0]["data"]["data"]["group"]
+              for g in ("rule", "single")]
+    check("L6", groups == ["frigate-rule-NoWait", "frigate"], f"groups per rule and single: {groups}")
     # YAML 1.1 reads an unquoted 22:00:00 as 79200 seconds.
     night = rule("Night", objects=["person"], cooldown=0, wait_for_ai=False, start_time=79200, end_time=25200)
     d = env.decide([night], review(), {"e1": event()}, at("2026-12-11 23:00"))

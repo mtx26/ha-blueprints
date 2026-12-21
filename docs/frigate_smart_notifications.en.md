@@ -84,6 +84,9 @@ needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-fie
 | Advanced | Update notifications quietly | `silent_updates` | on |
 | Advanced | Longest wait before notifying (seconds) | `max_wait` | 8 s |
 | Advanced | Shortest time between two updates (seconds) | `min_update_interval` | 2 s |
+| Advanced | Object names | `object_names` | empty: Frigate's labels (`person`); a mapping such as `person: Personne` names them in the text |
+| Advanced | Group the notifications | `notification_group` | `camera` (one group per camera); `rule`, `single` |
+| Advanced | Android channel of a critical notification | `android_channel` | `alarm_stream` |
 | Advanced | MQTT topic prefix | `mqtt_prefix` | `frigate` |
 | Advanced | REST commands name | `api_connection` | `frigate_api`, as in BP1 |
 
@@ -110,13 +113,17 @@ needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-fie
 | Priority skips the days and hours, the presence check, the cooldown | `priority_ignores_hours`, `_presence`, `_cooldown` | on |
 | Ring again once when the priority rises | `renotify_on_priority` | on |
 | Critical notification | `critical` | `never`; `priority`, `always` |
+| Volume of a critical notification (iOS) | `critical_volume` | 1.0 (0 to 1) |
 | Show an image, Show the AI description | `show_image`, `show_description` | on |
 | Touching the notification opens | `tap_action` | `review`; `live`, `none` |
 | Video button, Live button | `video_button`, `live_button` | on |
+| Video button label, Live button label | `video_button_label`, `live_button_label` | `Video`, `Live` |
 | Title, Message, Sound | `title`, `message`, `sound` | automatic |
+| `{level}` of a priority notification, of a normal notification | `priority_label`, `normal_label` | `priority`, `normal` |
 
-Title and message accept `{camera}`, `{objects}`, `{description}` and
-`{level}`: a value of a repeatable rule is not a Jinja template.
+Title and message accept `{camera}`, `{objects}` (the objects, named by
+`object_names`), `{description}` and `{level}` (`priority_label` or
+`normal_label`): a value of a repeatable rule is not a Jinja template.
 
 Examples: [`examples/frigate_smart_notifications/`](../examples/frigate_smart_notifications/).
 
@@ -182,8 +189,14 @@ opened with a login, still list the review as unreviewed. A failed write is
 logged as a warning and not retried.
 
 **Per phone**: the highest level among the allowed rules; the content of the
-first allowed rule at that level, in the form's order; the critical sound if
-an allowed rule asks for it. One notification per instance, review and phone
+first allowed rule at that level, in the form's order (texts, buttons, sound,
+critical volume); the critical sound if an allowed rule asks for it. A
+critical notification uses the `android_channel` channel on Android
+(`alarm_stream` rings at the alarm volume, even in silent mode; another name
+is an ordinary channel set on the phone) and `critical_volume` on iOS.
+Notifications are stacked by camera, by rule or in a single group
+(`notification_group`; `group` key, `frigate-<camera>`, `frigate-rule-<rule
+name>` or `frigate`). One notification per instance, review and phone
 (same `tag`). Sends leave after the state is saved, through the send script
 described below.
 
@@ -199,7 +212,8 @@ described below.
 **Touch and buttons**: touching the notification opens the `review_url` page
 in the app when it is set; otherwise the exact review's animated preview,
 served by HA's Frigate integration, which the app hands to the browser (Safari
-on an iPhone, real test on 15/12). The buttons are named "Live" and "Video".
+on an iPhone, real test on 15/12). The buttons are named "Live" and "Video" by default
+(`live_button_label`, `video_button_label`).
 The Video button exists only when `review_url` is set and touching opens
 something else (`tap_action` set to `live` or `none`); that field accepts `{camera}`,
 `{review_id}` and `{client_id}`. With Advanced Camera Card, unchanged:

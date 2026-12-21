@@ -407,15 +407,15 @@ def api_and_mqtt(broker):
     r = evaluate(broker, stored=reject, knobs={"visible_after_reads": 50})
     expect(r, "POST never visible: no confirmation, no new POST", final=None, posts=[MARK], confirmed=False)
     check(r["reads"] == 1 + 10, "POST never visible: re-reads bounded to 10", r["reads"])
-    check(any("non visible" in l["message"] for l in log()), "POST never visible: warning logged")
+    check(any("not visible" in l["message"] for l in log()), "POST never visible: warning logged")
 
     r = evaluate(broker, stored=reject, knobs={"post_status": 403})
     expect(r, "POST refused (403): no confirmation, no retry", final=None, posts=[MARK], confirmed=False)
-    check(any("refusée (HTTP 403)" in l["message"] for l in log()), "POST refused: warning logged")
+    check(any("refused (HTTP 403)" in l["message"] for l in log()), "POST refused: warning logged")
 
     r = evaluate(broker, stored=reject, knobs={"get_status": 500})
     expect(r, "GET error (500): no write, no confirmation", final=None, posts=[], confirmed=False)
-    check(any("lecture impossible (HTTP 500)" in l["message"] for l in log()), "GET error: warning logged")
+    check(any("read failed (HTTP 500)" in l["message"] for l in log()), "GET error: warning logged")
 
     r = evaluate(broker, stored=reject, knobs={"replace_description_after_post": accept})
     expect(r, "description replaced during verification: no confirmation", final=MARK, posts=[MARK], confirmed=False)
@@ -545,7 +545,7 @@ def scope_cases(broker, e1, e2):
     check(r["done"] and r["reads"] == 0 and r["posts"] == [] and not r["confirmations"],
           "mixed selection / no instance: triggered, no read, no write", f"{r['done']} {r['reads']} {r['posts']}")
     lines = [l["message"] for l in log()]
-    check(any("plusieurs instances" in m for m in lines) and any("instance Frigate absente" in m for m in lines),
+    check(any("several Frigate instances" in m for m in lines) and any("Frigate instance missing" in m for m in lines),
           "mixed selection / no instance: configuration warnings", lines[-4:])
     write_automations(standard_automations(e1, e2))
     call("automation", "turn_on", {"entity_id": "automation.bp1_instance2"})  # a reload keeps it off
@@ -574,7 +574,7 @@ def scope_cases(broker, e1, e2):
     r = evaluate(broker, camera="front", stored=reject)
     check(r["posts"] == [] and not r["confirmations"], "selected entity id changed: selection lost, not widened",
           f"{r['posts']}")
-    check(any("introuvables ou indisponibles : camera.front" in l["message"] for l in log()),
+    check(any("not found or unavailable: camera.front" in l["message"] for l in log()),
           "selection lost: warning names the lost camera")
     http("POST", f"{CONTROL}/_ha/entity", {"entity_id": "camera.entree", "new_entity_id": "camera.front"})
     http("POST", f"{CONTROL}/_ha/entity", {"entity_id": "camera.jardin_2", "new_entity_id": "camera.garden_2"})
@@ -597,7 +597,7 @@ def scope_cases(broker, e1, e2):
     write_automations(standard_automations(e1, e2, mark2="fp "))
     r = evaluate(broker, inst=2, camera="front", stored=reject)
     check(r["done"] and r["reads"] == 0 and r["posts"] == [] and not r["confirmations"]
-          and any("sous-étiquette invalide" in l["message"] for l in log()),
+          and any("invalid sub label" in l["message"] for l in log()),
           "mark with outer spaces: refused, nothing read nor written", f"{r['reads']} {r['posts']}")
     for mark in ("True", "None"):
         write_automations(standard_automations(e1, e2, mark2=mark))
@@ -637,7 +637,7 @@ def consumer_and_logs(broker):
     lines = log()
     check(not [l for l in lines if l["level"] in ("ERROR", "CRITICAL")], "no error logged", lines)
     debug = [l["message"] for l in lines if l["logger"].startswith("blueprints.")]
-    check(any("décision rejeter" in m for m in debug) and not any("Ombre" in m for m in debug),
+    check(any("decision reject" in m for m in debug) and not any("Ombre" in m for m in debug),
           "debug log: decision without the AI description", debug)
     broker.subscribe()
     time.sleep(0.3)
