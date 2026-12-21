@@ -1,6 +1,6 @@
 # Testing
 
-Both blueprints are tested in a disposable Home Assistant. Nothing touches a
+Every blueprint is tested in a disposable Home Assistant. Nothing touches a
 real installation: internal Docker network, no published port, no real phone,
 no AI provider. Containers, volumes and the network are removed on exit.
 
@@ -19,6 +19,8 @@ tests/run_bp2.sh e2e                               # BP2 scenarios in a real Hom
 tests/run_bp2.sh all [output dir]                  # both
 BLUEPRINT=<other version> ONLY=S22,S23 tests/run_bp2.sh e2e   # replay some scenarios on another BP2 file
 tests/bp2/ui_form.sh <playwright-core dir> [output dir]       # screenshots of the BP2 and BP1 forms
+tests/run_routine.sh [output dir]                  # daily routine scenarios on a moved clock (a few minutes)
+BLUEPRINT=<other version> tests/run_routine.sh     # replay them on another daily routine file
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and every push to
@@ -29,6 +31,7 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and every push to
 | `static` | `tests/check_static.py` and shellcheck |
 | `bp1` | `tests/run.sh` |
 | `bp2` | `tests/run_bp2.sh all` |
+| `routine` | `tests/run_routine.sh` |
 
 `tests/bp2/ui_form.sh` runs by hand only. It needs a `playwright-core`
 directory and the `mcr.microsoft.com/playwright:v1.49.1-noble` image.
@@ -46,7 +49,7 @@ On its first run, `tests/run.sh` downloads two files pinned by SHA-256 into
 0.0.8. Dependabot does not update these pins: bump them by hand.
 
 Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
-`$BP1_RUN`, `bp2-<pid>` or `$BP2_RUN`). Only the first download and
+`$BP1_RUN`, `bp2-<pid>` or `$BP2_RUN`, `routine-<pid>` or `$ROUTINE_RUN`). Only the first download and
 `docker pull` reach the Internet.
 
 ### Outputs
@@ -61,6 +64,9 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
   `home-assistant.log`. The script fails if a check fails. It then lists Home
   Assistant's errors, except the expected ones: the Broken phone (500), the
   NoPush phone (no notify action) and the missing script of S25.
+- **Daily routine**: `rows.json`, `pushes.json` (times on the moved clock) and
+  `home-assistant.log`. The script fails if a check fails, then lists Home
+  Assistant's errors.
 
 ## Test doubles
 
@@ -129,6 +135,21 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
 - **[#26](https://github.com/mtx26/netvue-bridge/issues/26) contract**:
   `tests/fixtures/contract-26.json` (v4), replayed in compact and spaced
   variants.
+
+### Daily routine
+
+- **Clock**: Home Assistant runs through `tests/routine/clock.py`, which
+  shifts its wall clock (`time.time`, `dt_util.now`, `dt_util.utcnow`) by an
+  offset kept in `/config/.test_clock`, so the shift survives a restart. The
+  runner moves it to a reminder time, to just before midnight or across a
+  restart, then reloads the automations so that their triggers follow.
+- **Harness**: `tests/routine/config/custom_components/routine_test`, a test
+  integration answering `POST /api/routine_test` without authentication, on
+  the internal network only: states, events, actions, clock, restart.
+- **Phones**: real `mobile_app` entries, Pixel and iPhone, whose push URL
+  points to the runner.
+- **To-do list**: a real Local To-do list, `todo.routines`; people Alice and
+  Bob follow `device_tracker` states set by the runner.
 
 ### Static checks
 
@@ -352,6 +373,23 @@ scenario.
 Issue numbers in this table refer to
 [netvue-bridge issues](https://github.com/mtx26/netvue-bridge/issues).
 
+## Daily routine scenarios
+
+`tests/run_routine.sh`, one automation per routine, created from the
+blueprint in `automations.yaml`:
+
+| Check | Expected |
+|---|---|
+| fixed time | One push per phone at the time, standard payload (`title`, `message`, `data.tag`, `data.group`, a Done action carrying the date) |
+| item created | The missing item is added, to do |
+| texts from the form | Title, message, button label and group from the inputs |
+| weekday filter, end time, presence off, already done | The automation runs at the time and sends nothing |
+| wake-up + N | Nothing at the fixed time; one push at the first minute after the wake-up time + 30 min |
+| midnight reset | A ticked item is back to do at 00:00 |
+| done action | Yesterday's button and another routine's button tick nothing; today's ticks the item |
+| restart catch-up | Missed while stopped: one push after the start; already reminded or past the end time: none; a second restart: none |
+| missed midnight | Stopped over midnight: the item is reset at the start, no reminder |
+
 ## Not covered
 
 - Real phones, Android or iOS: replacement by `tag`, withdrawal, critical
@@ -367,6 +405,8 @@ Issue numbers in this table refer to
   messages and marks.
 - Importing a blueprint through Home Assistant's UI: the tests copy it into
   the configuration.
+- The daily routine's Done button pressed on a real phone: the tests fire
+  the `mobile_app_notification_action` event the Companion app sends.
 - A real Home Assistant restart for BP1: stopping the automation stands in
   for it (`reload` group).
 - A Frigate write applied more than 5 s after the POST.

@@ -1,0 +1,24 @@
+# Daily routine test instance: internal Docker network only, no Internet, no real phone.
+homeassistant:
+  name: Routine test
+  time_zone: Europe/Paris
+  latitude: 0
+  longitude: 0
+  elevation: 0
+  unit_system: metric
+http:
+logger:
+  default: warning
+  logs:
+    homeassistant.components.automation: info
+person:
+  - name: Alice
+    id: alice
+    device_trackers: [device_tracker.alice]
+  - name: Bob
+    id: bob
+    device_trackers: [device_tracker.bob]
+routine_test:
+  push_url: http://routine-mock:8080/push
+  phones: [Pixel, iPhone]
+automation: !include automations.yaml

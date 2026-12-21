@@ -1,0 +1,291 @@
+blueprint:
+  name: Daily routine
+  author: mtx26
+  homeassistant:
+    min_version: "2026.12.0"
+  source_url: https://github.com/mtx26/ha-blueprints/blob/main/blueprints/automation/daily_routine.yaml
+  description: >-
+    One automation per routine (brush teeth, take a pill…). The routine is an
+    item of a to-do list, created when missing: it is reminded on your phones
+    at a fixed time or some minutes after a wake-up time, on the days you
+    choose, until an end time, and only while it is not ticked. The
+    notification's "Done" button ticks it; ticking it on any to-do card works
+    too. Every day at midnight the item goes back to "to do". Guide:
+    https://github.com/mtx26/ha-blueprints/blob/main/docs/daily_routine.en.md
+  domain: automation
+  input:
+    routine_section:
+      name: Routine
+      icon: mdi:calendar-check
+      input:
+        routine_name:
+          name: Routine name
+          description: >-
+            Also the name of the routine's item in the to-do list (case and
+            surrounding spaces ignored). The item is created when missing.
+          selector:
+            text: {}
+        todo_list:
+          name: To-do list
+          description: The list holding the routine's item, for example a Local To-do list.
+          selector:
+            entity:
+              filter:
+                domain: todo
+    reminder_section:
+      name: Reminder
+      icon: mdi:alarm
+      input:
+        reminder_mode:
+          name: Remind
+          default: fixed
+          selector:
+            select:
+              options:
+                - label: At a fixed time
+                  value: fixed
+                - label: Some minutes after the wake-up time
+                  value: wake
+        reminder_time:
+          name: Fixed time
+          description: Used when reminding at a fixed time.
+          default: "08:00:00"
+          selector:
+            time: {}
+        wake_sensor:
+          name: Wake-up time sensor
+          description: >-
+            Used when reminding after the wake-up time: a timestamp sensor
+            holding today's wake-up time. A "next alarm" sensor does not fit:
+            it moves to the next alarm as soon as the alarm rings.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: sensor
+                device_class: timestamp
+        wake_delay:
+          name: Minutes after the wake-up time
+          default: 30
+          selector:
+            number:
+              min: 0
+              max: 720
+              unit_of_measurement: min
+              mode: box
+        end_time:
+          name: Not after
+          description: No reminder from this time on, the same day.
+          default: "23:59:00"
+          selector:
+            time: {}
+        weekdays:
+          name: Days
+          default: [mon, tue, wed, thu, fri, sat, sun]
+          selector:
+            select:
+              multiple: true
+              options:
+                - {label: Monday, value: mon}
+                - {label: Tuesday, value: tue}
+                - {label: Wednesday, value: wed}
+                - {label: Thursday, value: thu}
+                - {label: Friday, value: fri}
+                - {label: Saturday, value: sat}
+                - {label: Sunday, value: sun}
+        person:
+          name: Only when this person is home
+          description: Empty = always.
+          default: ""
+          selector:
+            entity:
+              filter:
+                domain: person
+    notification_section:
+      name: Notification
+      icon: mdi:cellphone-message
+      input:
+        phones:
+          name: Phones (Companion app)
+          selector:
+            device:
+              multiple: true
+              filter:
+                integration: mobile_app
+        notification_title:
+          name: Title
+          description: Empty = the routine name.
+          default: ""
+          selector:
+            text: {}
+        notification_message:
+          name: Message
+          default: It's time.
+          selector:
+            text:
+              multiline: true
+        done_label:
+          name: Button label
+          description: The button that ticks the routine.
+          default: Done
+          selector:
+            text: {}
+        notification_group:
+          name: Group
+          description: Notifications of a group are stacked together on the phone.
+          default: routine
+          selector:
+            text: {}
+
+mode: queued
+
+trigger_variables:
+  reminder_mode: !input reminder_mode
+  wake_sensor: !input wake_sensor
+  wake_delay: !input wake_delay
+
+triggers:
+  - trigger: time
+    id: reminder
+    at: !input reminder_time
+  # A template, not a time trigger with an offset: that one needs an entity,
+  # and the sensor stays empty in fixed time mode. Checked every minute.
+  - trigger: template
+    id: wake
+    value_template: >-
+      {% set w = states(wake_sensor) | as_datetime(none) if reminder_mode == 'wake' and wake_sensor else none %}
+      {% set r = (w + timedelta(minutes=wake_delay | float(0))) | as_local if w is not none else none %}
+      {{ r is not none and r.date() == now().date() and now() >= r }}
+  # Catches up what was missed while Home Assistant was stopped.
+  - trigger: homeassistant
+    id: start
+    event: start
+  - trigger: time
+    id: reset
+    at: "00:00:00"
+  - trigger: event
+    id: done
+    event_type: mobile_app_notification_action
+
+variables:
+  routine_name: !input routine_name
+  todo_list: !input todo_list
+  reminder_time: !input reminder_time
+  end_time: !input end_time
+  weekdays: !input weekdays
+  person: !input person
+  phone_devices: !input phones
+  notification_title: !input notification_title
+  done_label: !input done_label
+  notification_group: !input notification_group
+  slug: "{{ routine_name | string | slugify }}"
+  today: "{{ now().date().isoformat() }}"
+  # The button carries the date: a notification left from another day ticks nothing.
+  done_prefix: "ROUTINE_DONE_{{ slug }}_"
+  done_action: "ROUTINE_DONE_{{ slug }}_{{ today }}"
+  reminder_ts: >-
+    {% if reminder_mode == 'wake' %}
+      {% set w = states(wake_sensor) | as_datetime(none) if wake_sensor else none %}
+      {{ as_timestamp(w + timedelta(minutes=wake_delay | float(0))) if w is not none else none }}
+    {% else %}{{ as_timestamp(today_at(reminder_time)) }}{% endif %}
+  # Last run of this automation before this one, kept across restarts.
+  last_run_ts: "{{ as_timestamp((this or {}).get('attributes', {}).get('last_triggered'), none) }}"
+  phones: >-
+    {% set ns = namespace(l=[]) %}
+    {% for d in phone_devices or [] %}{% set n = device_attr(d, 'name') %}
+      {% if n %}{% set ns.l = ns.l + ['notify.mobile_app_' ~ (n | slugify)] %}{% endif %}
+    {% endfor %}
+    {{ ns.l }}
+
+# Here and not in the actions: a run that stops here leaves last_triggered
+# untouched, and the restart catch-up reads it.
+conditions:
+  - alias: Only this routine's buttons
+    condition: template
+    value_template: "{{ trigger.id != 'done' or (trigger.event.data.action | default('') | string).startswith(done_prefix) }}"
+  - alias: Only the trigger of the chosen reminder mode
+    condition: template
+    value_template: "{{ trigger.id != 'reminder' or reminder_mode == 'fixed' }}"
+
+actions:
+  - action: todo.get_items
+    target:
+      entity_id: "{{ todo_list }}"
+    data:
+      status: [needs_action, completed]
+    response_variable: listed
+  - variables:
+      item: >-
+        {% set ns = namespace(item=none) %}
+        {% for i in listed[todo_list]['items'] if ns.item is none and i.summary | trim | lower == routine_name | string | trim | lower %}
+          {% set ns.item = i %}
+        {% endfor %}
+        {{ ns.item }}
+      item_ref: "{{ item.uid if item else routine_name }}"
+      # Also on start when midnight passed while Home Assistant was stopped.
+      reset: >-
+        {{ trigger.id == 'reset' or (trigger.id == 'start' and last_run_ts is number
+           and last_run_ts < as_timestamp(today_at('00:00'))) }}
+      status: "{{ 'needs_action' if not item or reset else item.status }}"
+  - if: "{{ not item }}"
+    then:
+      - action: todo.add_item
+        target:
+          entity_id: "{{ todo_list }}"
+        data:
+          item: "{{ routine_name }}"
+  - if: "{{ item and reset and item.status == 'completed' }}"
+    then:
+      - action: todo.update_item
+        target:
+          entity_id: "{{ todo_list }}"
+        data:
+          item: "{{ item_ref }}"
+          status: needs_action
+  - if: "{{ trigger.id == 'done' }}"
+    then:
+      - if: "{{ trigger.event.data.action == done_action and status == 'needs_action' }}"
+        then:
+          - action: todo.update_item
+            target:
+              entity_id: "{{ todo_list }}"
+            data:
+              item: "{{ item_ref }}"
+              status: completed
+      - stop: Done button handled
+  - condition: template
+    alias: A reminder, or a start that catches one up
+    value_template: "{{ trigger.id in ['reminder', 'wake', 'start'] }}"
+  - condition: template
+    alias: Catch up only a reminder of today that passed while Home Assistant was stopped
+    value_template: >-
+      {{ trigger.id != 'start' or (reminder_ts is number and reminder_ts <= as_timestamp(now())
+         and reminder_ts | timestamp_custom('%Y-%m-%d') == today
+         and (last_run_ts is not number or last_run_ts < reminder_ts)) }}
+  - condition: template
+    alias: Today is one of the days
+    value_template: "{{ ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'][now().weekday()] in weekdays }}"
+  - condition: template
+    alias: Before the end time
+    value_template: "{{ now() < today_at(end_time) }}"
+  - condition: template
+    alias: The person is home
+    value_template: "{{ not person or is_state(person, 'home') }}"
+  - condition: template
+    alias: The routine is not ticked yet
+    value_template: "{{ status == 'needs_action' }}"
+  # Last: a phone without a notify action stops the remaining sends.
+  - repeat:
+      for_each: "{{ phones }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "{{ notification_title or routine_name }}"
+            message: !input notification_message
+            data:
+              tag: "routine_{{ slug }}"
+              group: "{{ notification_group }}"
+              actions:
+                - action: "{{ done_action }}"
+                  title: "{{ done_label }}"
