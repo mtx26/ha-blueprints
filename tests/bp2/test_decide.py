@@ -264,6 +264,10 @@ async def main():
                    {"e1": event(desc={"description": "Colis", "delivery": True})}, at("2026-12-12 12:00"))
     check("H10", kinds(d) == ["send"], "priority ignores the hours", d)
     row("H10", "samedi 12:00", "livraison hors horaires", d, "envoi prioritaire")
+    d = env.decide([dict(night, priority_ignores_hours=False)], review(),
+                   {"e1": event(desc={"description": "Colis", "delivery": True})}, at("2026-12-12 12:00"))
+    check("H13", d["why"] == ["hours"] and not d["actions"], "priority without its hours override: blocked", d)
+    row("H13", "samedi 12:00", "livraison hors horaires, priorité sans dérogation aux horaires", d, "bloqué (horaires)")
 
     # ------------------------------------------------ presence
     away = rule("Away", objects=["person"], cooldown=0, wait_for_ai=False, presence="none_present",
@@ -276,6 +280,10 @@ async def main():
     d = env.decide([away], review(), {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
     check("P2", kinds(d) == ["send"], "priority ignores presence", d)
     row("P2", "-", "livraison, Alice à la maison", d, "envoi prioritaire")
+    d = env.decide([dict(away, priority_ignores_presence=False)], review(),
+                   {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
+    check("P6", d["why"] == ["presence"] and not d["actions"], "priority without its presence override: held", d)
+    row("P6", "-", "livraison, Alice à la maison, priorité sans dérogation à la présence", d, "bloqué (présence)")
     s.async_set("person.alice", "unavailable")
     s.async_set("zone.home", "0", {"persons": []})
     d = env.decide([away], review(), {"e1": event()}, t0)
@@ -291,6 +299,20 @@ async def main():
     check("P5", d["why"] == ["presence"], "all present: Alice is not", d)
     s.async_set("person.bob", "not_home")
     s.async_set("zone.work", "0", {"persons": []})
+    absent = dict(away, presence="any_absent")
+    s.async_set("person.alice", "home")
+    s.async_set("zone.home", "1", {"persons": ["person.alice"]})
+    d = env.decide([absent], review(), {"e1": event()}, t0)
+    check("P7", kinds(d) == ["send"], "at least one away: Bob is", d)
+    row("P7", "-", "« au moins une absente », Alice à la maison, Bob absent", d, "envoi")
+    s.async_set("person.bob", "home")
+    s.async_set("zone.home", "2", {"persons": ["person.alice", "person.bob"]})
+    d = env.decide([absent], review(), {"e1": event()}, t0)
+    check("P8", d["why"] == ["presence"] and not d["actions"], "at least one away: both at home", d)
+    row("P8", "-", "« au moins une absente », Alice et Bob à la maison", d, "bloqué (présence)")
+    for person in ("person.alice", "person.bob"):
+        s.async_set(person, "not_home")
+    s.async_set("zone.home", "0", {"persons": []})
 
     # ------------------------------------------------ rules that overlap, priorities
     allowed = rule("Allowed", objects=["person"], cooldown=0, wait_for_ai=False, title="A {camera}")
@@ -310,6 +332,18 @@ async def main():
     check("R7", a.get("level") == "priority" and a["data"]["title"] == "Urgent",
           "two rules, two levels, one phone: the higher level and its rule win", d)
     row("R7", "0 s", "règle normale en premier + règle prioritaire, même téléphone", d, "niveau prioritaire, contenu de la règle prioritaire")
+    off = rule("Off", objects=["person"], cooldown=0, wait_for_ai=False, title="Off", critical="always", enabled=False)
+    d = env.decide([off, allowed], review(), {"e1": event()}, t0)
+    check("R8", d["why"] == ["no match", "allowed"] and kinds(d) == ["send"]
+          and d["actions"][0]["data"]["title"] == "A Front door" and "push" not in d["actions"][0]["data"]["data"],
+          "a disabled rule lends neither its content nor its critical sound", d)
+    row("R8", "-", "règle désactivée (critique) + règle autorisée", d, "envoi par la règle autorisée seule")
+    # Waits for the AI by default: honouring `enabled` is what keeps the timer off.
+    off_wait = rule("OffWait", objects=["person"], cooldown=0, enabled=False)
+    d = env.decide([off_wait], review(), {"e1": event()}, t0)
+    check("R9", d["why"] == ["no match"] and not d["actions"] and d["timer"] is None,
+          "a disabled rule alone: nothing, no wait started", d)
+    row("R9", "-", "règle désactivée seule", d, "rien")
     # Buttons and tag
     nowait1 = rule("NoWait", objects=["person"], cooldown=0, wait_for_ai=False)
     d = env.decide([nowait1], review(), {"e1": event()}, t0)
@@ -328,6 +362,10 @@ async def main():
     data = d["actions"][0]["data"]["data"]
     check("V3", data["actions"][0] == {"action": "URI", "title": "Video", "uri": page} and data["url"].startswith("entity_id:"),
           "touch opens the live view: the Video button opens the reviews page", d)
+    d = env.decide([dict(nowait1, live_button=False)], review(), {"e1": event()}, t0)
+    data = d["actions"][0]["data"]["data"]
+    check("V4", "actions" not in data and data["url"].endswith("/notifications/r1/review_preview.gif"),
+          "no review page, Live button off: no button, touch still opens the preview", d)
     d = env.decide([nowait1], review(), {"e1": event()}, t0)
     check("G1", d["actions"][0]["data"]["data"]["tag"] == "frigate-" + "01entryfrigate"[-8:] + "-r1", "short tag: last 8 of the instance", d)
     long_rid = "1765700000.123456-" + "x" * 46
@@ -335,6 +373,20 @@ async def main():
     tags = {a["data"]["data"]["tag"] for a in d["actions"]}
     check("G2", len(long_rid) == 64 and tags and all(len(t) <= 64 for t in tags),
           f"worst case (32 hex instance, 64 char review id): tag {max(map(len, tags or ['']))} bytes", d)
+    # Content options, each against the default rendering of the same review.
+    shown = env.decide([nowait1], review(), {"e1": event(desc=p)}, t0)["actions"][0]["data"]
+    d = env.decide([dict(nowait1, show_description=False)], review(), {"e1": event(desc=p)}, t0)
+    check("M1", shown["message"] == "Passage" and d["actions"][0]["data"]["message"] == "person",
+          "description hidden: the objects replace it", d)
+    d = env.decide([dict(nowait1, show_image=False)], review(), {"e1": event(desc=p)}, t0)
+    check("M2", "image" in shown["data"] and "image" not in d["actions"][0]["data"]["data"], "image hidden: no image key", d)
+    d = env.decide([dict(nowait1, sound="chime", critical="never")], review(), {"e1": event()}, t0)
+    data = d["actions"][0]["data"]["data"]
+    check("M3", data.get("push") == {"sound": "chime"} and "channel" not in data, "custom sound, not critical", d)
+    d = env.decide([dict(nowait1, message="{objects}: {description} ({level})")], review(),
+                   {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
+    check("M4", d["actions"][0]["data"]["message"] == "person: Colis (priority)",
+          "message placeholders {objects}, {description}, {level}", d)
     # YAML 1.1 reads an unquoted 22:00:00 as 79200 seconds.
     night = rule("Night", objects=["person"], cooldown=0, wait_for_ai=False, start_time=79200, end_time=25200)
     d = env.decide([night], review(), {"e1": event()}, at("2026-12-11 23:00"))
