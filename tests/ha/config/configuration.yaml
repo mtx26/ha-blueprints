@@ -11,5 +11,7 @@ logger:
   logs:
     blueprints: info
 http:
+# The camera's activity; Home Assistant's default_config loads it in a real installation.
+logbook:
 bp1_test:
 automation: !include automations.yaml

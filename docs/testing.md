@@ -12,7 +12,7 @@ You need Docker, and PyYAML for the static checks.
 python tests/check_static.py                       # blueprint inputs and mode, fixtures, BP1 package (no Docker)
 shellcheck -S warning tests/*.sh tests/bp2/*.sh    # test scripts
 tests/run.sh                                       # BP1: every group, then the MQTT outage (a few minutes)
-tests/run.sh api,scope                             # BP1: some groups (contract, api, scope, consumer, reload), or outage alone
+tests/run.sh api,scope                             # BP1: some groups (contract, api, scope, consumer, reload, activity), or outage alone
 tests/run.sh real                                  # BP1 against a real disposable Frigate 0.18.4
 tests/run_bp2.sh unit                              # BP2 decision table, no network (seconds)
 tests/run_bp2.sh e2e                               # BP2 scenarios in a real Home Assistant (several minutes)
@@ -66,7 +66,8 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
 
 ### BP1
 
-- `tests/ha/config/`: minimal Home Assistant configuration. The script adds
+- `tests/ha/config/`: minimal Home Assistant configuration, with the
+  logbook (camera activity) that `default_config` loads. The script adds
   the blueprint, the Frigate integration and the example package
   [`examples/packages/frigate_api.yaml`](../examples/packages/frigate_api.yaml),
   only pointed at the test instances.
@@ -83,10 +84,13 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
   asynchronous POST and the 5 s nginx cache bypassed by `X-Cache-Bypass`.
   Settings inject faults: POST refused, write visible after n reads, read
   error, description replaced during the check. `GET /api/review/event/{id}`
-  stays simulated and logged: every case checks that BP1 never calls it.
+  stays simulated and logged: every case checks that BP1 never calls it. The
+  fixture also records every logbook entry and issues a token for Home
+  Assistant's REST API (`GET /api/logbook`).
 - `tests/scenarios.py`: driver run in the Home Assistant container. It
   publishes `tracked_object_update` messages and checks, for each case, the
-  reads, the POSTs, the final sub label and the confirmations. At each
+  reads, the POSTs, the final sub label and the confirmations, and in the
+  `activity` group the logbook entries. At each
   confirmation it re-reads Frigate as BP2 would: a confirmation that comes
   before the state is an error. Each confirmation must leave at most 5 s after
   the description, within BP2's 8 s wait. The one exception is the POST with
@@ -150,6 +154,7 @@ stated. Shared by BP1 and BP2
 | `client_id` attribute | Frigate's `mqtt.client_id`, not the prefix nor the entry | `cameras:` output of the driver | — |
 | MQTT prefix of an instance in a template | Not available: the integration keeps it in `hass.data` | Code of 5.16.0 | `mqtt_prefix` input; a wrong pairing gets a 404 and writes nothing |
 | Integration action to read an event or a review, or to write a sub label | None: only `export_recording`, `favorite_event`, `ptz`, `create_event`, `end_event`, `review_summarize` | `services.yaml` of 5.16.0 | `rest_command` in the example packages |
+| `logbook.log` with `entity_id` | Entry in that entity's activity. `name` and `message` must be strings (`None` refused, even with `continue_on_error`); the message is not rendered as a template | Logbook `services.py` and `CONFIGURATION_ERRORS` of `helpers/script.py`; BP1 `activity` group: logbook event, `GET /api/logbook?entity=` | Data passed as one rendered dict, which keeps `None`, `123`, `True` as text; `camera_activity` off without the logbook |
 | `rest_command` with `response_variable` | `status` and `content` (decoded JSON). HTTP ≥ 400 raises no exception, with a warning. A timeout or a failed connection raises an exception, caught by `continue_on_error` | BP1 `api` and `real` groups | — |
 | Templated action name (`rest_command.{{ api }}_event`) | Accepted | Every BP1 group | — |
 | Fresh read of Frigate's API | nginx caches JSON answers for 5 s | `nginx.conf` of the 0.18.4 image; a `real` run without the header judged stale descriptions; BP1 `api` group and S21 check the header | `X-Cache-Bypass: 1` header |
@@ -182,7 +187,8 @@ stated. Shared by BP1 and BP2
 | `consumer` | No subscriber (BP2 absent); confirmation not retained; no error in the log; decision log without the AI text. |
 | `reload` | Automation stopped during a check with two descriptions queued: neither is replayed, the next one is processed. Shows that the v1 has no catch-up: a restart empties the queue too. |
 | `outage` | Broker stopped while a write is checked: one POST only, the mark stays, then the next description is processed and confirmed after the reconnection. |
-| `real` | Real Frigate 0.18.4: rejection marked, checked and confirmed; repeated verdict; string `"true"`; free text; acceptance that removes the mark; another sub label left by an acceptance, then replaced by a rejection; unknown id (404). |
+| `activity` | One logbook entry per AI answer on the camera entity, with its friendly name. #26 `structure_cases` (BP2's text, or no entry where BP2 keeps its classic text) and `bp2_cases` in both variants. JSON with a description and plain text (trimmed); JSON without a description, empty or blank description: no entry. Read error (500): no entry, marking unchanged. A forged MQTT description: the saved one is written. Description over 1000 characters: cut at 1000. Descriptions `None`, `123`, `True` and template syntax kept as text. Camera outside every scope, invalid id, refused configuration: no entry. Message without a camera: entry on the camera the read confirmed. Homonymous camera on instance 2; display name changed. Option off, read ok or failing: no entry. Listed once in the camera's activity through `GET /api/logbook`. The decision table rows also check the marking; `contract` covers it for the #26 rows. |
+| `real` | Real Frigate 0.18.4: rejection marked, checked and confirmed; repeated verdict; string `"true"`; free text; acceptance that removes the mark; another sub label left by an acceptance, then replaced by a rejection; unknown id (404); one activity entry per answer, none for an unknown id. |
 
 ## BP2 decision table (controlled clock)
 
@@ -349,5 +355,7 @@ Issue numbers in this table refer to
 - A real Home Assistant restart for BP1: stopping the automation stands in
   for it (`reload` group).
 - A Frigate write applied more than 5 s after the POST.
+- The camera's activity as the frontend draws it (more-info dialog): the
+  tests check the logbook event and the REST API, not the rendering.
 - The controlled clock covers only the decision table. End-to-end delays
   (10 min) are replayed by shifting the kept state.
