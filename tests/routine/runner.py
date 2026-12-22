@@ -116,9 +116,17 @@ async def last_triggered(name):
     return dt.datetime.fromisoformat(value).timestamp() if value else None
 
 
-def pushes(name, since=0.0):
+def tagged(name):
     tag = "routine_" + name.lower().replace(" ", "_")
-    return [p for p in PUSHES if p["data"].get("tag") == tag and p["t"] >= since]
+    return [p for p in PUSHES if p["data"].get("tag") == tag]
+
+
+def pushes(name):
+    return [p for p in tagged(name) if p["message"] != "clear_notification"]
+
+
+def withdrawn(name):
+    return sorted(p["phone"] for p in tagged(name) if p["message"] == "clear_notification")
 
 
 def check(scenario, ok, detail):
@@ -203,6 +211,26 @@ async def midnight_and_done():
         check("done action", await status("Floss") == expected, f"{action}: {why}")
 
 
+async def ticked():
+    """Two routines of one list, reminded on two phones."""
+    await set_clock(at(TUE, "07:00:00"))
+    both, r = [PHONES["Pixel"], PHONES["iPhone"]], "07:00:10"
+    await install(routine("Teeth", reminder_time=r, phones=both), routine("Pill", reminder_time=r, phones=both))
+    await sleep_until(at(TUE, r), 4)
+    await ha(event="mobile_app_notification_action", data={"action": f"ROUTINE_DONE_teeth_{TUE}"})
+    await asyncio.sleep(3)
+    check("ticked", len(pushes("Teeth")) == len(pushes("Pill")) == 2 and withdrawn("Teeth") == ["Pixel", "iPhone"]
+          and not withdrawn("Pill"), f"Done on one phone: withdrawn from both, the other routine stays: {withdrawn('Teeth')}")
+    await ha(call="todo.remove_item", data={"entity_id": LIST, "item": "Pill"})
+    await asyncio.sleep(3)
+    check("ticked", await status("Pill") is None and not withdrawn("Pill"), "item deleted: not created again, nothing withdrawn")
+    await add_item("Pill")
+    await asyncio.sleep(1)
+    await ha(call="todo.update_item", data={"entity_id": LIST, "item": "Pill", "status": "completed"})
+    await asyncio.sleep(3)
+    check("ticked", withdrawn("Pill") == ["Pixel", "iPhone"], f"ticked in the list: withdrawn from both: {withdrawn('Pill')}")
+
+
 async def restart_catch_up():
     await set_clock(at(TUE, "08:00:00"))
     await install(
@@ -240,7 +268,7 @@ async def main():
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", 8080).start()
     PHONES.update((await wait_ready())["phones"])
-    for scenario in (fixed_time, wake_up, midnight_and_done, restart_catch_up, missed_midnight):
+    for scenario in (fixed_time, wake_up, midnight_and_done, ticked, restart_catch_up, missed_midnight):
         try:
             await scenario()
         except Exception as err:  # one broken scenario must not hide the others
