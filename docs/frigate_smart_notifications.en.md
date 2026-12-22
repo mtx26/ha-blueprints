@@ -271,10 +271,10 @@ timeout in Home Assistant 2026.12.2).
 - HA's repeatable form adds, edits, reorders and deletes a rule, but does
   not duplicate it (copy in YAML). A new rule gets every default; a rule
   written in YAML without a key shows it empty while the blueprint applies
-  the default. A rule written in YAML without a phone (`devices: []`), or
-  whose phones' devices were all removed from Home Assistant, loads: it sends
-  nothing (status `no phone`, test cases R6 and S32) and writes a warning in
-  Home Assistant's log at each new review.
+  the default. The form also accepts a rule without a phone (`devices: []`).
+  Such a rule, or one whose phones' devices were all removed from Home
+  Assistant, sends nothing (status `no phone`, test cases R6 and S32) and
+  writes a warning in Home Assistant's log at each new review.
 - A camera whose entity is unavailable is not notified (the selection is
   never widened).
 - Two automations targeting the same phone and review share the
