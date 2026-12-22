@@ -15,6 +15,13 @@ rest_command:
     headers:
       X-Cache-Bypass: "1"
     timeout: 10
+  # Read once after each Home Assistant start: the reviews missed while it was stopped.
+  frigate_garage_api_reviews:
+    url: "http://frigate-garage.example:5000/api/review?reviewed=0&limit=30&after={{ after }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
   frigate_garage_api_reviewed:
     url: "http://frigate-garage.example:5000/api/reviews/viewed"
     method: post

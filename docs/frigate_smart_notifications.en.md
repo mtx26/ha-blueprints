@@ -24,8 +24,9 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
 - One YAML package, once (a blueprint can create no REST command, sensor
   or script):
   [`examples/packages/frigate_smart_notifications.yaml`](../examples/packages/frigate_smart_notifications.yaml):
-  two reads of Frigate's API (`frigate_api_review_id`, for a review the
-  automation no longer keeps when its timer ends, and `frigate_api_events`),
+  three reads of Frigate's API (`frigate_api_review_id`, for a review the
+  automation no longer keeps when its timer ends, `frigate_api_events`, and
+  `frigate_api_reviews`, once after each Home Assistant start),
   one write used only by `hide_outside_hours` (`frigate_api_reviewed`),
   the notifications' state kept across restarts
   (`sensor.frigate_smart_notifications`) and a timer that wakes the
@@ -184,11 +185,26 @@ them according to `priority_ignores_hours`, `_presence` and `_cooldown`. The cri
 **Order of the checks**: each message gives every rule one status, set
 by the first check that holds: [activity diagram](model/behaviour.md#status-of-a-rule-bp2).
 
+**After a restart**: when Home Assistant has started, the automation reads
+from Frigate the unreviewed reviews that are going on or ended within the last
+hour (30 at most) and handles each as at its next message. A wait the
+restart interrupted is resumed, and a review whose messages were missed is
+notified or hidden. For a review that ended more than a minute before, nothing
+new is sent (status `late`): it can only be withdrawn or hidden, and its days
+and hours are those of its end, so one that ended outside the hours is still
+hidden. The automation waits up to two minutes for Frigate's cameras to be
+available again; a read that Frigate refuses writes a warning in the log and
+is not retried. Without the `frigate_api_reviews` command (a package older
+than the blueprint), that run alone stops with an error at each start.
+
 **Hiding the alerts outside the hours** (`hide_outside_hours`, off): once a
 review has ended and is settled (no wait left), if every rule it matches gave
 `hours` and no phone was notified, the automation marks it reviewed in Frigate
 (`POST /api/reviews/viewed`), once. The hours are judged when it ends: one
-notified before its rule's end time stays. It then leaves the unreviewed lists that read
+notified before its rule's end time stays. An alert that ended while Home
+Assistant was stopped is hidden after the start (see **After a restart**),
+unless the false alarm filter's verdict was missed too and `no_confirmation`
+holds the notification: it then stays `held`. It then leaves the unreviewed lists that read
 Frigate through Home Assistant, such as Advanced Camera Card's (`reviewed:
 unreviewed`, its default). A priority that skips the hours, a rule that
 notifies or another filter (presence, cooldown, false alarm) keeps it. The
@@ -279,12 +295,12 @@ timeout in Home Assistant 2026.12.2).
   never widened).
 - Two automations targeting the same phone and review share the
   notification (same `tag`) but each rings.
-- No resumption after a HA restart (v1): a wait or a deferred update in
-  progress is dropped. The kept state only prevents ringing twice; the
-  review's next message (update, end) handles it again. The same goes for a
-  review whose messages were missed (HA stopped, automation off or full
-  queue): it is handled at its next message, at the latest its end (presence
-  plus `cutoff_time`); if its end was missed too, it is never notified.
+- Messages missed while the automation was off, its queue full, or Frigate's
+  cameras unavailable in Home Assistant are not read again: the review is
+  handled at its next message, at the latest its end (presence plus
+  `cutoff_time`); if its end was missed too, it is neither notified nor
+  hidden. Only a Home Assistant start reads the reviews again (see **After a
+  restart**), and only those of the last hour.
 - Real iOS (15/12): a test notification opens the `review_url` page in the
   app and the preview in Safari. Still to check on devices, Android included:
   replacement, withdrawal, critical sound and `entity_id:`.

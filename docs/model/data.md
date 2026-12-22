@@ -30,6 +30,7 @@ classDiagram
     Review : +sent map~str, float~
     Review : +why list~str~
     Review : +hidden bool
+    Review : +late bool
     Review : +retries int
     Review : +timer float [0..1]
     class PhoneNotification

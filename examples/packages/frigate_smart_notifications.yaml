@@ -5,7 +5,7 @@
 # then restart Home Assistant. Guide: docs/frigate_smart_notifications.en.md
 
 rest_command:
-  # Two reads of the Frigate instance, and one write for the option "Hide the
+  # Three reads of the Frigate instance, and one write for the option "Hide the
   # alerts outside the hours". Replace http://frigate.example:5000 with
   # its internal port 5000, reachable from Home Assistant only (never exposed
   # to the Internet). Another instance: copy them with its own prefix
@@ -19,6 +19,13 @@ rest_command:
     timeout: 10
   frigate_api_events:
     url: "http://frigate.example:5000/api/event_ids?ids={{ ids }}"
+    method: get
+    headers:
+      X-Cache-Bypass: "1"
+    timeout: 10
+  # Read once after each Home Assistant start: the reviews missed while it was stopped.
+  frigate_api_reviews:
+    url: "http://frigate.example:5000/api/review?reviewed=0&limit=30&after={{ after }}"
     method: get
     headers:
       X-Cache-Bypass: "1"

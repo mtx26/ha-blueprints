@@ -70,13 +70,14 @@ class Env:
 
     def decide(self, rules, rv, events, now, *, others=(), evaluated=None, exclusion=False,
                policy="allow_unmarked", api_ok=True, silent=True, rid="r1", review_url="", instance="01entryfrigate",
-               hide_outside=False, object_names=None, notification_group="camera", android_channel="alarm_stream"):
+               hide_outside=False, late=False, object_names=None, notification_group="camera",
+               android_channel="alarm_stream"):
         variables = {
             "instance": instance, "rules_in": rules, "exclusion": exclusion, "silent": silent,
             "max_wait": 8, "policy": policy, "min_interval": 2, "fp_label": "false_positive", "review_url": review_url,
             "cams": CAMS, "client_id": "frigate", "phones": PHONES, "rv": rv, "rid": rid, "events": events,
             "evaluated": evaluated or {}, "others": list(others), "now_ts": now, "api_ok": api_ok,
-            "candidate": True, "hide_outside": hide_outside, "object_names": object_names or {},
+            "candidate": True, "hide_outside": hide_outside, "late": late, "object_names": object_names or {},
             "notification_group": notification_group, "android_channel": android_channel,
         }
         return Template(self.template, self.hass).async_render(variables)
@@ -305,6 +306,19 @@ async def main():
         d = env.decide(rules, rv, events, when, hide_outside=hide_outside)
         check(case, d["hide"] == hidden and (not hidden or d["review"]["hidden"]), why, d)
         row(case, "samedi 12:00" if when == noon else "vendredi 23:00", why, d, "marquée revue" if hidden else "non marquée")
+
+    # A review read again after a start, over for more than a minute: never rings, hours of its end.
+    for case, end, when, label, hidden, status, why in [
+        ("H24", "2026-12-11 23:00", "2026-12-11 23:05", "vendredi 23:05", False, "late",
+         "relue après un démarrage, terminée dans les horaires depuis 5 min : ni envoi ni marquage"),
+        ("H25", "2026-12-11 23:00", "2026-12-12 12:00", "samedi 12:00", False, "late",
+         "relue hors horaires, terminée dans les horaires : gardée (horaires de sa fin)"),
+        ("H26", "2026-12-11 21:00", "2026-12-11 23:00", "vendredi 23:00", True, "hours",
+         "relue dans les horaires, terminée hors horaires : marquée revue (horaires de sa fin)"),
+    ]:
+        d = env.decide([night], review(end=at(end)), {"e1": event()}, at(when), hide_outside=True, late=True)
+        check(case, d["why"] == [status] and not d["actions"] and d["hide"] == hidden and d["review"].get("late"), why, d)
+        row(case, label, why, d, "marquée revue" if hidden else "non marquée, aucun envoi")
 
     # ------------------------------------------------ presence
     away = rule("Away", objects=["person"], cooldown=0, wait_for_ai=False, presence="none_present",
