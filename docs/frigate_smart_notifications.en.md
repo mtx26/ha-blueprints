@@ -32,7 +32,11 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
   automation up without holding its queue
   (`script.frigate_smart_notifications_timer`), the send script
   (`script.frigate_smart_notifications_send`) and the history exclusion.
-  BP1's package (`frigate_api.yaml`) is not needed.
+  BP1's package (`frigate_api.yaml`) is not needed. Without one of the
+  scripts or the sensor, every run stops with an error in the log. If the
+  sensor does not record the state within 5 s, the run still sends, with a
+  warning in the log: an alert is never dropped, but a later message may
+  ring again.
 
   Copy it to `<config>/packages/`, enable packages in `configuration.yaml`,
   replace `http://frigate.example:5000` with Frigate's internal address (port
@@ -267,8 +271,10 @@ timeout in Home Assistant 2026.12.2).
 - HA's repeatable form adds, edits, reorders and deletes a rule, but does
   not duplicate it (copy in YAML). A new rule gets every default; a rule
   written in YAML without a key shows it empty while the blueprint applies
-  the default. A rule written in YAML without a phone (`devices: []`) loads:
-  it sends nothing (status `no phone`, test case R6).
+  the default. A rule written in YAML without a phone (`devices: []`), or
+  whose phones' devices were all removed from Home Assistant, loads: it sends
+  nothing (status `no phone`, test cases R6 and S32) and writes a warning in
+  Home Assistant's log at each new review.
 - A camera whose entity is unavailable is not notified (the selection is
   never widened).
 - Two automations targeting the same phone and review share the

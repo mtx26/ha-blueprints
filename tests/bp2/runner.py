@@ -19,7 +19,8 @@ import paho.mqtt.client as mqtt_client
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
 PREFIX = {"a": "frigate", "b": "frigate_b"}
-FRIGATE = {"a": {"reviews": {}, "events": {}, "down": False}, "b": {"reviews": {}, "events": {}, "down": False}}
+# fail: number of next reads answered 500, as when Frigate restarts.
+FRIGATE = {i: {"reviews": {}, "events": {}, "down": False, "fail": 0} for i in ("a", "b")}
 PUSHES: list[dict] = []
 CALLS: list[dict] = []
 ROWS: list[dict] = []
@@ -41,7 +42,8 @@ async def api(request):
         return web.json_response(CACHE[key][2], status=CACHE[key][1])
     db = FRIGATE[inst]
     status, body = 404, {"success": False, "message": "Review item not found"}
-    if db["down"]:
+    if db["down"] or db["fail"] > 0:
+        db["fail"] = max(0, db["fail"] - 1)
         status, body = 500, {"success": False, "message": "down"}
     elif path.startswith("review/"):
         if (r := db["reviews"].get(path.removeprefix("review/"))) is not None:
@@ -292,6 +294,12 @@ def automations(info, edit=False):
                                                     objects=["person"], cooldown=0, wait_for_ai=False,
                                                     days=[other_day()], start_time="00:00:00",
                                                     end_time="00:00:00")]}}},
+        # Its only phone's device was removed from Home Assistant.
+        {"id": "gone", "alias": "BP2 rule without a registered phone",
+         "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
+                           "input": {"frigate_instance": fr["frigate_a"],
+                                     "rules": [rule("Gone", ["0000deleteddevice0000000000000"], cameras=[a("cam_c")],
+                                                    objects=["person"], cooldown=0)]}}},
         # Numeric id, as the automation editor writes it; camera "5"; a phone without notify action first.
         {"id": "1765700000000", "alias": "BP2 numeric id",
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
@@ -805,6 +813,15 @@ async def s28(s):
     s.record("r28a", "excl")
 
 
+def logged(text):
+    """Lines of Home Assistant's log (its config directory, shared with this container) holding text."""
+    try:
+        with open("/config/home-assistant.log", encoding="utf-8", errors="replace") as f:
+            return [line for line in f if text in line]
+    except OSError:
+        return []
+
+
 def viewed(rid):
     return [c for c in CALLS if c.get("method") == "POST" and rid in (c.get("ids") or [])]
 
@@ -826,6 +843,49 @@ async def s29(s):
     s.check(not pushes("r29", s.t0), "nothing sent outside the hours")
     s.check(not viewed("r29p") and [kind(p) for p in pushes("r29p", s.t0)] == ["ring"],
             "priority (delivery) outside the hours: sent and kept unreviewed")
+
+
+@scenario("S30", "Lecture de l'API en échec, puis échéance", "relance de lecture à 2 s, puis échéance à 8 s")
+async def s30(s):
+    FRIGATE["a"]["fail"] = 1  # the first read answers 500, the next ones 200
+    review("a", "r30", "cam_a", [("e30", "person")])
+    await s.at(1)
+    review("a", "r30", "cam_a", [("e30", "person")], kind="update")  # read, no description yet
+    await s.at(11)
+    got = [p for p in s.record("r30") if p["phone"] == "Pixel"]
+    s.check(len(got) == 1 and 7.5 <= s.t(got[0]["t"]) <= 9.5,
+            "classic alert at the 8 s deadline, not left to the review's next message")
+
+
+@scenario("S31", "Capteur d'état absent", "capteur d'état absent : arrêt immédiat avec erreur")
+async def s31(s):
+    saved = STATE["store"]
+    errors = len(logged("sensor.frigate_smart_notifications is missing"))
+    await cmd(remove="sensor.frigate_smart_notifications")
+    start = len(CALLS)
+    review("a", "r31", "cam_a", [("e31", "person")])
+    describe("a", "e31", {"description": "Passage"})
+    await asyncio.sleep(3)
+    s.check(pushes("r31", s.t0) == [], "nothing sent: each message would read an empty state and ring again")
+    s.check(not [c for c in CALLS[start:] if "e31" in c["path"]], "stopped before any read, without the 5 s wait")
+    s.check(len(logged("sensor.frigate_smart_notifications is missing")) > errors, "error in Home Assistant's log")
+    await cmd(state={"entity": "sensor.frigate_smart_notifications", "state": str(len(saved)),
+                     "attributes": {"store": saved}})
+    s.record("r31")
+
+
+@scenario("S32", "Règle dont les téléphones ont disparu", "règle sans téléphone enregistré : avertissement au journal")
+async def s32(s):
+    before = len(logged("has no registered phone"))
+    review("a", "r32", "cam_c", [("e32", "person")])
+    await s.at(3)
+    s.check(why("r32", "gone") == ["no phone"], f"status no phone ({why('r32', 'gone')})")
+    lines = logged("has no registered phone")
+    s.check(len(lines) == before + 1 and "Gone" in lines[-1], "one warning naming the rule, for the new review")
+    review("a", "r32", "cam_c", [("e32", "person")], kind="update")
+    await s.at(5)
+    s.check(len(logged("has no registered phone")) == before + 1, "not repeated at the review's next message")
+    s.record("r32", "gone")
 
 
 @scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")

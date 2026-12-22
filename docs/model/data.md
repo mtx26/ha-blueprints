@@ -24,7 +24,6 @@ classDiagram
     Review : +severity str
     Review : +detections list~str~
     Review : +labels list~str~
-    Review : +start float
     Review : +end float [0..1]
     Review : +seen float
     Review : +t0 float [0..1]
@@ -52,7 +51,9 @@ template sensor stores it, outside the recorder. `{PK}` marks a map key, not
 a stored field. The ids (`id`, `detections`, the keys of `evaluated`, BP1's
 confirmed objects) are Frigate's; `device` is a `mobile_app` device.
 `sent` maps `<rule index>:<rule name>|<camera or *>|<label or *>` to the
-rule's first send, which the other reviews' cooldown reads. `hash` stops a
+rule's first send, which the other reviews' cooldown reads. `timer` is the
+wake-up the timer script was started for: a later one waits for it, and the
+run it wakes up starts the later one. `hash` stops a
 notification that has not changed from being sent again. The store keeps at
 most 30 reviews, seen within an hour (or the longest cooldown plus ten
 minutes, if longer); reviews never notified go first.

@@ -54,7 +54,7 @@ def rule(name, devices=(PIXEL,), **kw):
 
 def review(cam="cam_a", objects=(("e1", "person"),), severity="alert", **kw):
     return {"camera": cam, "severity": severity, "detections": [e for e, _ in objects],
-            "labels": list(dict.fromkeys(l for _, l in objects)), "start": 0, "end": None,
+            "labels": list(dict.fromkeys(l for _, l in objects)), "end": None,
             "phones": {}, "sent": {}, **kw}
 
 
@@ -157,6 +157,17 @@ async def main():
     d = env.decide([rule("NoWait", objects=["person"], cooldown=0, wait_for_ai=False)], review(), {"e1": event()}, t0)
     check("W5", kinds(d) == ["send"], "no wait asked: at once", d)
     row("W5", "0 s", "attente IA désactivée", d, "envoi immédiat")
+    # A failed read arms a retry at 2 s; the next answer wants the 8 s deadline. The review keeps the
+    # time actually armed, so that the retry's run arms the deadline.
+    rv = apply(None, env.decide([main_rule], review(), {}, t0, api_ok=False))
+    d = env.decide([main_rule], rv, {"e1": event()}, t0 + 1)
+    check("W6", d["timer"] == t0 + 8 and not d.get("arm") and d["review"]["timer"] == t0 + 2,
+          "deadline later than the armed retry: not armed, the retry's time kept", d)
+    row("W6", "1 s", "réponse de l'API après une lecture en échec (relance armée à 2 s)", d,
+        "relance gardée (2 s), échéance non armée")
+    d = env.decide([main_rule], apply(rv, d), {"e1": event()}, t0 + 2)
+    check("W7", d.get("arm") and d["review"]["timer"] == t0 + 8, "the retry's run arms the 8 s deadline", d)
+    row("W7", "2 s", "la relance se déclenche, toujours sans description", d, "minuterie armée à 8 s")
 
     # BP1 confirmation (exclusion)
     rv = apply(None, env.decide([main_rule], review(), {"e1": event()}, t0, exclusion=True))

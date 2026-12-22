@@ -504,11 +504,15 @@ variables:
     {{ {'camera': c | default('', true) | string} }}
 
 actions:
-  - if: "{{ states.script.frigate_smart_notifications_send is none or states.script.frigate_smart_notifications_timer is none }}"
+  # Without the sensor, each message would read an empty state (ringing again) and wait 5 s for it.
+  - if: >-
+      {{ states.script.frigate_smart_notifications_send is none or states.script.frigate_smart_notifications_timer is none
+         or states.sensor.frigate_smart_notifications is none }}
     then:
       - stop: >-
-          script.frigate_smart_notifications_send or _timer is missing: add the
-          package examples/packages/frigate_smart_notifications.yaml
+          script.frigate_smart_notifications_send, script.frigate_smart_notifications_timer or
+          sensor.frigate_smart_notifications is missing: add the package
+          examples/packages/frigate_smart_notifications.yaml
         error: true
   # Read here, not with the trigger: a queued run must see the state the previous run left.
   - variables:
@@ -540,7 +544,7 @@ actions:
                   detections=((base.get('detections') or []) + (d.detections or [])) | map('string')
                              | select('match', valid_id) | unique | list,
                   labels=((base.get('labels') or []) + ((d.objects or []) | map('replace', '-verified', '') | list)) | unique | list,
-                  start=a.start_time, end=a.end_time, seen=now_ts) }}
+                  end=a.end_time, seen=now_ts) }}
         {% else %}{{ old }}{% endif %}
   # A confirmation is kept at once: its review may become a candidate later (detection promoted).
   - if: "{{ trigger.id == 'evaluated' and eid != '' }}"
@@ -551,6 +555,16 @@ actions:
           value: "{{ dict(store, v=store.v + 1, evaluated=evaluated) }}"
       - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == store.v + 1 }}"
         timeout: 5
+      - if: "{{ not wait.completed }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: blueprints.frigate_smart_notifications
+              message: >-
+                sensor.frigate_smart_notifications did not keep the state within 5 s: going on, a
+                later message may ring again. Check the package
+                examples/packages/frigate_smart_notifications.yaml
   # A timer's review no longer kept: read it.
   - if: "{{ rv is not mapping and rid != '' }}"
     then:
@@ -570,7 +584,7 @@ actions:
           {{ {'phones': {}, 'sent': {}, 'camera': api_review.camera | string, 'severity': api_review.severity,
               'detections': (d.detections or []) | map('string') | select('match', valid_id) | list,
               'labels': (d.objects or []) | map('replace', '-verified', '') | unique | list,
-              'start': api_review.start_time, 'end': api_review.end_time, 'seen': now_ts} }}
+              'end': api_review.end_time, 'seen': now_ts} }}
         {% else %}{{ none }}{% endif %}
   - if: "{{ rv is not mapping }}"
     then:
@@ -819,6 +833,8 @@ actions:
         {%- if rv.detections | count > 0 and not api_ok and (rv.retries | default(0)) < 3 -%}
           {%- set p.timer = [p.timer or 1e12, now_ts + 2] | min -%}
         {%- endif -%}
+        {#- Armed unless an earlier wake-up is still to come: that run arms this time. -#}
+        {%- set arm = p.timer is not none and (rv.timer is not number or rv.timer <= now_ts or rv.timer > p.timer + 0.5) -%}
         {#- A review whose objects are all marked does not hold the delay of its rules. -#}
         {%- set sent = {} if ns.any_rejected and not ns.any_allowed and not ns.any_kept else ns.sent -%}
         {#- Hidden once, when ended and settled: outside the hours of every rule it matches, never
@@ -828,10 +844,10 @@ actions:
                        and (rv.phones or {}) | count == 0
                        and judged | count > 0 and judged | reject('eq', 'hours') | list | count == 0 -%}
         {{ {'why': ns.rules | map(attribute='status') | list,
-            'actions': p.actions, 'timer': p.timer, 'hide': hide,
+            'actions': p.actions, 'timer': p.timer, 'arm': arm, 'hide': hide,
             'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones), hidden=(rv.hidden | default(false)) or hide,
                            retries=0 if api_ok else (rv.retries | default(0)) + 1,
-                           timer=p.timer if p.timer is not none else none)} }}
+                           timer=p.timer if arm else (rv.timer if rv.timer is number else none))} }}
   # Keep the state, bounded: reviews seen within an hour (or the longest delay), at most 30.
   - variables:
       keep: >-
@@ -859,8 +875,19 @@ actions:
   # The next queued message must read this state.
   - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == new_store.v }}"
     timeout: 5
+  # An alert is never dropped: a state not kept may only make a later message ring again.
+  - if: "{{ not wait.completed }}"
+    then:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: blueprints.frigate_smart_notifications
+          message: >-
+            sensor.frigate_smart_notifications did not keep the state within 5 s: going on, a
+            later message may ring again. Check the package
+            examples/packages/frigate_smart_notifications.yaml
   # Wake up at the deadline, after the shortest time between updates, or to read the API again.
-  - if: "{{ d.timer is number and (rv.timer is not number or rv.timer <= now_ts or rv.timer > d.timer + 0.5) }}"
+  - if: "{{ d.arm }}"
     then:
       - action: script.turn_on
         target:
@@ -881,6 +908,20 @@ actions:
             variables:
               service: "{{ repeat.item.service }}"
               data: "{{ repeat.item.data }}"
+  # Once per review: a rule whose phones were all removed (device deleted) is silent otherwise.
+  - if: "{{ rid not in store.reviews and 'no phone' in d.why }}"
+    then:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: blueprints.frigate_smart_notifications
+          message: >-
+            {% set ns = namespace(n=[]) %}
+            {% for r in rules_in %}{% if d.why[loop.index0] == 'no phone' %}
+              {% set ns.n = ns.n + [r.get('name') or ('Rule ' ~ loop.index)] %}
+            {% endif %}{% endfor %}
+            {{ this.entity_id }} has no registered phone for rule {{ ns.n | join(', ') }} (none chosen,
+            or their devices were removed from Home Assistant): that rule notifies nothing.
   # Last: a missing command stops the run with an error, after the state and the sends.
   - if: "{{ d.hide }}"
     then:
