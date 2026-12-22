@@ -20,6 +20,10 @@ jobs:
       - run: pip install pyyaml==6.0.2
       - name: Check every blueprint, the fixtures and the example package
         run: python tests/check_static.py
+      - name: Check the model of docs/model against the blueprints
+        run: python tests/check_model.py
+      - name: Render every Mermaid diagram of docs
+        run: tests/render_mermaid.sh
       # ShellCheck comes with the runner; its version is printed first.
       - name: Lint the test scripts
         run: |

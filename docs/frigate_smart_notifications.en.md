@@ -141,6 +141,9 @@ confirmation is kept, the description is read then). A review no rule
 concerns is not kept; an unknown review over for more than a minute is never
 notified. Beyond 30 kept reviews, the ones never notified go first.
 
+**One review, from Frigate to the phone**: the messages, the store and the
+two scripts in order: [sequence diagram](model/behaviour.md#a-review-notified-bp2).
+
 **Wait**: the first time a rule concerns a review, one deadline (8 s) is set.
 The rule waits for its objects' description (`wait_for_ai`) and BP1's
 confirmation (with the exclusion); it notifies as soon as both are there, at
@@ -173,6 +176,9 @@ raw JSON: invalid or fenced JSON keeps the classic alert text (the objects).
 
 **Filters**: hours, presence, cooldown between notifications; a priority skips
 them according to `priority_ignores_hours`, `_presence` and `_cooldown`. The critical sound bypasses no filter.
+
+**Order of the checks**: each message gives every rule one status, set
+by the first check that holds: [activity diagram](model/behaviour.md#status-of-a-rule-bp2).
 
 **Hiding the alerts outside the hours** (`hide_outside_hours`, off): once a
 review has ended and is settled (no wait left), if every rule it matches gave
