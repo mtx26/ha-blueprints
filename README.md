@@ -41,6 +41,7 @@ Go to **Settings › Automations & scenes › Blueprints**, open the blueprint's
 - Guides: [BP1](docs/bp1.en.md), [BP2](docs/frigate_smart_notifications.en.md), [daily routine](docs/daily_routine.en.md)
 - AI descriptions in Frigate: [docs/frigate-ai.md](docs/frigate-ai.md)
 - Tests: [docs/testing.md](docs/testing.md)
+- Software model (UML, 4+1 views): [docs/model/](docs/model/README.md)
 - [Netvue Bridge](https://github.com/mtx26/netvue-bridge): local Home Assistant integration and RTSP bridge for Netvue cameras
 
 ## Support
