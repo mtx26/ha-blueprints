@@ -63,7 +63,8 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
   timestamped), `calls.json`, `pushes.json`, `payloads.json` and
   `home-assistant.log`. The script fails if a check fails. It then lists Home
   Assistant's errors, except the expected ones: the Broken phone (500), the
-  NoPush phone (no notify action) and the missing script of S25.
+  NoPush phone (no notify action), the missing script of S25 and the
+  missing sensor of S31.
 - **Daily routine**: `rows.json`, `pushes.json` (times on the moved clock) and
   `home-assistant.log`. The script fails if a check fails, then lists Home
   Assistant's errors.
@@ -117,11 +118,14 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
   camera entities with `client_id` and `camera_name`, two instances) and a
   simulated API (`tests/bp2/runner.py`) that follows Frigate 0.18.4's code:
   `review/{id}`, `event_ids`, the write `reviews/viewed`, and the 5 s nginx
-  cache bypassed by `X-Cache-Bypass: 1`. The driver fails if BP2 looks up a review by object
+  cache bypassed by `X-Cache-Bypass: 1`. It can answer 500 to all reads or to
+  the next n ones. The driver fails if BP2 looks up a review by object
   (`review/event/{id}`).
 - **Phones**: real `mobile_app` entries whose push URL points to the
   simulator: Pixel (Android), iPhone (iOS), Tablet, Broken (answers 500) and
-  NoPush (no notify action).
+  NoPush (no notify action); and the id of a device removed from Home
+  Assistant. The driver reads Home Assistant's log (`home-assistant.log`) to
+  check its warnings and errors.
 - **BP1**: `{prefix}/blueprints/objects/evaluated` messages of the
   [contract](bp1.en.md#mqtt-contract-prefixblueprintsobjectsevaluated)
   published by BP1 ([#34](https://github.com/mtx26/netvue-bridge/issues/34))
@@ -195,8 +199,8 @@ stated. Shared by BP1 and BP2
 | Send script in a queue (`mode: queued`) | Order of the sends | S03, S11 (send order); S25 (script missing: stops with an error) | — |
 | `tag` length (`apns-collapse-id`, 64 bytes, iOS) | One notification per review | G1, G2 (worst case) | md5 digest beyond 64 bytes |
 | `trigger_variables` in an MQTT topic | Prefix per instance | S13 (both ways) | — |
-| Trigger-based `template` sensor, restored attributes | State kept across restarts | S17, S18 | — |
-| `parallel` script and an event | Timer that does not hold the queue | S02, S04, S08 | No resumption after a restart (v1) |
+| Trigger-based `template` sensor, restored attributes | State kept across restarts | S17, S18; S31 (sensor missing: stops with an error, before any read) | — |
+| `parallel` script and an event | Timer that does not hold the queue | S02, S04, S08; S30 (retry, then the deadline); W6, W7 | No resumption after a restart (v1) |
 
 ## BP1 coverage
 
@@ -227,6 +231,8 @@ corrections (X), #26 set (C).
 | W3 | 8 s | deadline, no description (provider_down) | pixel send (normal) | allowed | classic alert |
 | W4 | 3 s | description received | pixel send (normal) | allowed | immediate send with the text |
 | W5 | 0 s | AI wait turned off | pixel send (normal) | allowed | immediate send |
+| W6 | 1 s | API answer after a failed read (retry armed at 2 s) | nothing | waiting | retry kept (2 s), deadline not armed |
+| W7 | 2 s | the retry fires, still no description | nothing | waiting | timer armed at 8 s |
 | B1 | 3 s | filter on, description without a confirmation | nothing | waiting | wait |
 | B2 | 5 s | BP1 confirmation, object not marked | pixel send (normal) | allowed | send |
 | B3 | 8 s | BP1 absent, no_confirmation = allow_unmarked | pixel send (normal) | allowed | send |
@@ -369,6 +375,9 @@ scenario.
 | S27 Custom mark shared with BP1 | #41 mark `faux_positif` in BP1 and BP2 | 0.2 s Pixel ring (automation set to false_positive); nothing on Tablet (set to faux_positif), even after 8 s | rejected |
 | S28 BP1 confirmation before the description message | #37 confirmation, then description | 2.1 s Pixel ring (at the confirmation, before the description at 4 s); marked object: nothing | allowed |
 | S29 Alerts outside the hours marked reviewed in Frigate | ha-blueprints#16 `hide_outside_hours` | nothing sent; one `reviews/viewed` write at the end, none while going on or at a later message; the delivery (priority) rings and is not marked | hours |
+| S30 Frigate API read failed, then the deadline | read retried at 2 s, then the 8 s deadline | 8.4 s Pixel ring; 8.4 s iPhone ring; 8.4 s Broken ring | allowed, no match |
+| S31 State sensor missing | state sensor missing: stops at once with an error | nothing sent, no API read | |
+| S32 Rule whose phones were removed | rule without a registered phone: a warning in the log | nothing sent; one warning naming the rule, not repeated at the review's next message | no phone |
 
 Issue numbers in this table refer to
 [netvue-bridge issues](https://github.com/mtx26/netvue-bridge/issues).

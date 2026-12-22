@@ -88,4 +88,5 @@ flowchart TD
 after the deadline with `allow_unmarked`, unmarked or not read; without it,
 every wanted object. *Priority skip*: the rule's level is priority and its
 `priority_ignores_*` for that check is on. A rule `waiting`, or `held`
-before the deadline, sets the timer for the deadline.
+before the deadline, sets the timer for the deadline. A rule `no phone`
+writes a warning in Home Assistant's log at the review's first message.
