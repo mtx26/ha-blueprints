@@ -24,6 +24,8 @@ every night. Tracking issue: [#22](https://github.com/mtx26/ha-blueprints/issues
 
 **Settings › Automations & scenes › Create automation › Create from
 blueprint › Daily routine**, one automation per routine.
+Home Assistant names them all "Daily routine": give each one its own name when
+you save it.
 
 | Section | Input | Default | Meaning |
 |---|---|---|---|
