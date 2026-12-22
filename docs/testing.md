@@ -397,6 +397,7 @@ blueprint in `automations.yaml`:
 | wake-up + N | Nothing at the fixed time; one push at the first minute after the wake-up time + 30 min |
 | midnight reset | A ticked item is back to do at 00:00 |
 | done action | Yesterday's button and another routine's button tick nothing; today's ticks the item |
+| ticked | Done on one phone, or the item ticked in the list: the reminder is withdrawn from both phones, another routine's stays. A deleted item is not created again |
 | restart catch-up | Missed while stopped: one push after the start; already reminded or past the end time: none; a second restart: none |
 | missed midnight | Stopped over midnight: the item is reset at the start, no reminder |
 

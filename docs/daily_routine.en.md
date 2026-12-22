@@ -68,7 +68,8 @@ you save it.
 
 - **Done**: the button ticks the item, only if the date it carries is
   today: a notification left from yesterday ticks nothing. Ticking the item
-  on any to-do card or tablet works too.
+  on any to-do card or tablet works too. Either way, the reminder disappears
+  from every phone chosen.
 - **Midnight**: at 00:00 a ticked item goes back to "to do".
 - **Restart**: when Home Assistant starts, the automation catches up once
   what it missed while stopped: the midnight reset, then a reminder of today

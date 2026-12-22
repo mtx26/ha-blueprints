@@ -174,6 +174,10 @@ triggers:
   - trigger: event
     id: done
     event_type: mobile_app_notification_action
+  # The list's state is its number of items to do: an item ticked anywhere.
+  - trigger: state
+    id: ticked
+    entity_id: !input todo_list
 
 variables:
   routine_name: !input routine_name
@@ -211,6 +215,11 @@ conditions:
   - alias: Only this routine's buttons
     condition: template
     value_template: "{{ trigger.id != 'done' or (trigger.event.data.action | default('') | string).startswith(done_prefix) }}"
+  - alias: Only a list with fewer items to do
+    condition: template
+    value_template: >-
+      {{ trigger.id != 'ticked' or (trigger.from_state is not none and trigger.to_state is not none
+         and 0 <= trigger.to_state.state | int(-1) < trigger.from_state.state | int(-1)) }}
   - alias: Only the trigger of the chosen reminder mode
     condition: template
     value_template: "{{ trigger.id != 'reminder' or reminder_mode == 'fixed' }}"
@@ -235,6 +244,21 @@ actions:
         {{ trigger.id == 'reset' or (trigger.id == 'start' and last_run_ts is number
            and last_run_ts < as_timestamp(today_at('00:00'))) }}
       status: "{{ 'needs_action' if not item or reset else item.status }}"
+  # Before the missing item is added: a deleted item also makes the list shorter.
+  - if: "{{ trigger.id == 'ticked' }}"
+    then:
+      - if: "{{ status == 'completed' }}"
+        then:
+          - repeat:
+              for_each: "{{ phones }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    message: clear_notification
+                    data:
+                      tag: "routine_{{ slug }}"
+      - stop: Ticked item handled
   - if: "{{ not item }}"
     then:
       - action: todo.add_item
