@@ -20,12 +20,13 @@ import paho.mqtt.client as mqtt_client
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/out"
 PREFIX = {"a": "frigate", "b": "frigate_b"}
 # fail: number of next reads answered 500, as when Frigate restarts.
-FRIGATE = {i: {"reviews": {}, "events": {}, "down": False, "fail": 0} for i in ("a", "b")}
+FRIGATE = {i: {"reviews": {}, "events": {}, "viewed": set(), "down": False, "fail": 0} for i in ("a", "b")}
 PUSHES: list[dict] = []
 CALLS: list[dict] = []
 ROWS: list[dict] = []
 FAILED: list[str] = []
 STATE: dict = {"store": None, "info": None, "acks": set(), "ready": False}
+MARK: dict = {}  # times a scenario leaves to the next one
 LOOP: asyncio.AbstractEventLoop
 
 
@@ -48,6 +49,16 @@ async def api(request):
     elif path.startswith("review/"):
         if (r := db["reviews"].get(path.removeprefix("review/"))) is not None:
             status, body = 200, r
+    elif path == "review":
+        # As measured on Frigate 0.18.4: over after `after` or going on, reviewed=0 keeps the
+        # unreviewed ones, newest first, cut at `limit`.
+        q = request.query
+        found = [dict(r, has_been_reviewed=r["id"] in db["viewed"]) for r in db["reviews"].values()
+                 if r["end_time"] is None or r["end_time"] > float(q.get("after", 0))]
+        if q.get("reviewed") == "0":
+            found = [r for r in found if not r["has_been_reviewed"]]
+        found.sort(key=lambda r: r["start_time"], reverse=True)
+        status, body = 200, found[:int(q.get("limit", len(found)))]
     elif path == "event_ids":
         ids = request.query.get("ids", "").split(",")
         status, body = 200, [e for i, e in db["events"].items() if i in ids]
@@ -62,6 +73,8 @@ async def api_post(request):
     inst, path = request.match_info["inst"], request.match_info["path"]
     body = await request.json()
     ok = path == "reviews/viewed" and not FRIGATE[inst]["down"] and body.get("reviewed") is True
+    if ok:
+        FRIGATE[inst]["viewed"].update(body.get("ids") or [])
     CALLS.append({"t": time.time(), "instance": inst, "path": path, "method": "POST", "ids": body.get("ids"),
                   "status": 200 if ok else 500})
     return web.json_response({"success": ok}, status=200 if ok else 500)
@@ -294,6 +307,12 @@ def automations(info, edit=False):
                                                     objects=["person"], cooldown=0, wait_for_ai=False,
                                                     days=[other_day()], start_time="00:00:00",
                                                     end_time="00:00:00")]}}},
+        # Waits 60 s for the AI: its wake-up is still to come when Home Assistant restarts.
+        {"id": "slow", "alias": "BP2 with a long wait",
+         "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
+                           "input": {"frigate_instance": fr["frigate_a"], "max_wait": 60,
+                                     "rules": [rule("Slow", [ph["Tablet"]], cameras=[a("cam_h")],
+                                                    objects=["person"], cooldown=0)]}}},
         # Its only phone's device was removed from Home Assistant.
         {"id": "gone", "alias": "BP2 rule without a registered phone",
          "use_blueprint": {"path": "mtx26/frigate_smart_notifications.yaml",
@@ -888,30 +907,75 @@ async def s32(s):
     s.record("r32", "gone")
 
 
-@scenario("S17", "Avant redémarrage : envoi, puis attente en cours", "#35 #39 conservation")
+@scenario("S17", "Avant redémarrage : envois, attentes en cours, fins manquées", "#35 #39 conservation, #34 reprise")
 async def s17(s):
     review("a", "r17a", "cam_a", [("e17a", "person")])
     describe("a", "e17a", {"description": "Avant le redémarrage", "person": True})
+    review("a", "r17n", "cam_a", [("e17n", "person")])  # notified, then over and described anew while HA is stopped
+    describe("a", "e17n", {"description": "Avant le redémarrage"})
+    review("a", "r17h", "cam_g", [("e17h", "person")])  # outside the hours, going on when HA restarts
     await s.at(2)
-    review("a", "r17b", "cam_b", [("e17b", "person")])  # waits for the AI when HA restarts
+    review("a", "r17b", "cam_b", [("e17b", "person")])  # waits 8 s for the AI: deadline over when HA is back
+    review("a", "r17w", "cam_h", [("e17w", "person")])  # waits 60 s: its wake-up dies with the restart
+    MARK["r17w"] = now()
     await s.at(3)
     s.record("r17a")
-    s.check(len([p for p in pushes("r17a", s.t0) if p["phone"] == "Pixel"]) == 1, "sent before the restart")
+    sent = lambda rid: [p["phone"] for p in pushes(rid, s.t0)]
+    s.check(sent("r17a").count("Pixel") == 1 and sent("r17n").count("Pixel") == 1, "sent before the restart")
+    s.check(not sent("r17b") and not sent("r17w"), "two reviews still wait for the AI")
+    # What Home Assistant misses while it is stopped: only Frigate's API tells it.
+    review("a", "r17h", "cam_g", [], kind="end", end=now(), publish=False)
+    review("a", "r17n", "cam_a", [], kind="end", end=now() - 300, publish=False)
+    describe("a", "e17n", {"description": "Pendant l'arrêt"}, publish=False)
+    for rid, cam, age in (("r17u", "cam_g", 300), ("r17v", "cam_g", 300), ("r17o", "cam_g", 7200),
+                          ("r17l", "cam_b", 300)):
+        eid = rid.replace("r", "e")
+        review("a", rid, cam, [(eid, "person")], kind="end", end=now() - age, publish=False)
+        if rid != "r17l":  # r17l waits for the AI: it must still be late at its deadline
+            describe("a", eid, {"description": "Pendant l'arrêt"}, publish=False)
+    FRIGATE["a"]["viewed"].add("r17v")
+    MARK["stopped"] = now()
 
 
-@scenario("S18", "Après redémarrage", "#35 #39 état conservé, aucune reprise (v1)")
+@scenario("S18", "Après redémarrage : revues relues dans Frigate", "#35 #39 état conservé, #34 reprise au démarrage")
 async def s18(s):
+    got = lambda rid, phone="Pixel": [p for p in PUSHES if p["data"].get("tag", "").endswith("-" + rid)
+                                      and p["phone"] == phone and p["t"] >= MARK["stopped"]]
+    for what, cond in (("reviews read again", lambda: viewed("r17h") and viewed("r17u")),
+                       ("interrupted wait resumed", lambda: got("r17b")),
+                       ("late review at its deadline", lambda: why("r17l") == ["late", "no match"])):
+        try:
+            await until(cond, 30, what)
+        except TimeoutError:
+            pass
+    await asyncio.sleep(2)
+    lists = [c for c in CALLS if c["path"].startswith("review?") and c["t"] >= MARK["stopped"]]
+    s.check(any("reviewed=0" in c["path"] and c.get("bypass") for c in lists),
+            "unreviewed reviews read from Frigate after the start, past its cache")
+    s.check([c["status"] for c in viewed("r17h")] == [200],
+            "kept, ended outside the hours while HA was stopped: marked reviewed, once")
+    s.check([c["status"] for c in viewed("r17u")] == [200],
+            "never seen, over for 5 min outside the hours: marked reviewed, once")
+    s.check(not viewed("r17v"), "already reviewed in Frigate: not read again")
+    s.check(not viewed("r17o"), "over for 2 h: older than what is read again")
+    s.check(not got("r17l") and why("r17l") == ["late", "no match"],
+            f"never seen, over for 5 min in the hours: not rung late, even at its deadline ({why('r17l')})")
+    s.check(not [p for p in PUSHES if p["data"].get("tag", "").endswith("-r17n") and p["t"] >= MARK["stopped"]],
+            "notified, then over for 5 min with a new description: neither rung nor updated late")
+    s.check(len(got("r17b")) == 1, "the wait interrupted by the restart is resumed: notified without a new message")
     review("a", "r17a", "cam_a", [("e17a", "person")], kind="update")
     describe("a", "e17a", {"description": "Avant le redémarrage", "person": True})
-    await asyncio.sleep(3)
-    got = [p for p in pushes("r17a", s.t0) if p["phone"] == "Pixel"]
-    s.check(not got, "no new ring for the review sent before the restart")
-    got = [p for p in PUSHES if p["data"].get("tag", "").endswith("-r17b") and p["phone"] == "Pixel"]
-    s.check(not got, "v1 resumes nothing: the wait interrupted by the restart sends nothing by itself")
     review("a", "r17b", "cam_b", [("e17b", "person")], kind="update")
-    await s.at(5)
-    got = [p for p in pushes("r17b", s.t0) if p["phone"] == "Pixel"]
-    s.check(len(got) == 1, "the next message of that review notifies it (deadline already over)")
+    await asyncio.sleep(3)
+    s.check(not got("r17a") and len(got("r17b")) == 1,
+            "no new ring at the next messages of the reviews already notified")
+    try:
+        await until(lambda: got("r17w", "Tablet"), max(1, MARK["r17w"] + 70 - now()), "long wait")
+    except TimeoutError:
+        pass
+    late = [round(p["t"] - MARK["r17w"]) for p in got("r17w", "Tablet")]
+    s.check(len(late) == 1 and 58 <= late[0] <= 66,
+            f"a wake-up still to come when HA restarted is armed again: notified at its 60 s deadline ({late})")
     s.record("r17b")
 
 

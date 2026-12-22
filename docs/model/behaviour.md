@@ -79,8 +79,10 @@ flowchart TD
     D7 -->|"[presence condition false,<br>no priority skip]"| PR["status = presence"]
     D7 -->|"[else]"| D8{" "}
     D8 -->|"[cooldown running,<br>no priority skip]"| DL["status = delay"]
-    D8 -->|"[else]"| AL["status = allowed<br>(first time for this review:<br>the rule's cooldown starts)"]
-    NP & NM & RJ & WT & HD & HR & PR & DL & AL --> M{" "}
+    D8 -->|"[else]"| D9{" "}
+    D9 -->|"[read again after a start,<br>over for more than a minute]"| LT["status = late"]
+    D9 -->|"[else]"| AL["status = allowed<br>(first time for this review:<br>the rule's cooldown starts)"]
+    NP & NM & RJ & WT & HD & HR & PR & DL & LT & AL --> M{" "}
     M --> E(((" ")))
     style I fill:#000,stroke:#000
 ```
@@ -90,4 +92,6 @@ after the deadline with `allow_unmarked`, unmarked or not read; without it,
 every wanted object. *Priority skip*: the rule's level is priority and its
 `priority_ignores_*` for that check is on. A rule `waiting`, or `held`
 before the deadline, sets the timer for the deadline. A rule `no phone`
-writes a warning in Home Assistant's log at the review's first message.
+writes a warning in Home Assistant's log at the review's first message. For a
+review that is `late`, the days and hours are those of its end, not of the
+moment it is read again.

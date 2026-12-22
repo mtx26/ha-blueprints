@@ -117,7 +117,9 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
 - **Frigate**: a fake integration (`tests/bp2/config/custom_components/frigate`,
   camera entities with `client_id` and `camera_name`, two instances) and a
   simulated API (`tests/bp2/runner.py`) that follows Frigate 0.18.4's code:
-  `review/{id}`, `event_ids`, the write `reviews/viewed`, and the 5 s nginx
+  `review/{id}`, `event_ids`, the list `review` (unreviewed, over after
+  `after` or going on, newest first, cut at `limit`: as measured on a real
+  0.18.4), the write `reviews/viewed`, and the 5 s nginx
   cache bypassed by `X-Cache-Bypass: 1`. It can answer 500 to all reads or to
   the next n ones. The driver fails if BP2 looks up a review by object
   (`review/event/{id}`).
@@ -183,7 +185,7 @@ stated. Shared by BP1 and BP2
 | `rest_command` with `response_variable` | `status` and `content` (decoded JSON). HTTP ≥ 400 raises no exception, with a warning. A timeout or a failed connection raises an exception, caught by `continue_on_error` | BP1 `api` and `real` groups | — |
 | Templated action name (`rest_command.{{ api }}_event`) | Accepted | Every BP1 group | — |
 | Fresh read of Frigate's API | nginx caches JSON answers for 5 s | `nginx.conf` of the 0.18.4 image; a `real` run without the header judged stale descriptions; BP1 `api` group and S21 check the header | `X-Cache-Bypass: 1` header |
-| Frigate API (0.18.4 code) | `review`, `event_ids`; never `review/event`, which answers 404 until the review has published the object; `POST reviews/viewed` (`hide_outside_hours`), whose status is kept per user | Simulator, S10, S14, S21, S29 | BP2 is not tested against a real Frigate |
+| Frigate API (0.18.4 code) | `review`, `event_ids`; never `review/event`, which answers 404 until the review has published the object; `POST reviews/viewed` (`hide_outside_hours`), whose status is kept per user; `review?reviewed=0&after=&limit=` after a start: `after` compares the end time, and `reviewed=0` keeps the unreviewed ones (`reviewed=1` the reviewed ones only) | Simulator, S10, S14, S21, S29, S18; list filters read on a real 0.18.4 | BP2 is not tested against a real Frigate |
 | Delay before a `sub_label` POST applies | 0.3 to 0.5 s measured | BP1 `real` group | Bounded re-reads |
 | BP1 active, seen from BP2 | The automation's `on`/`off` state, through an entity selector; its scope is not readable | S20 | Mark typed in both BP1 and BP2 |
 | Mark shared by BP1 and BP2 | Same value typed in `false_positive_label` of both; BP2 excludes only its own mark | BP1 `scope` (writes `faux_positif`), S27 (BP2 set to `faux_positif` excludes it, BP2 set to `false_positive` does not) | — |
@@ -200,7 +202,8 @@ stated. Shared by BP1 and BP2
 | `tag` length (`apns-collapse-id`, 64 bytes, iOS) | One notification per review | G1, G2 (worst case) | md5 digest beyond 64 bytes |
 | `trigger_variables` in an MQTT topic | Prefix per instance | S13 (both ways) | — |
 | Trigger-based `template` sensor, restored attributes | State kept across restarts | S17, S18; S31 (sensor missing: stops with an error, before any read) | — |
-| `parallel` script and an event | Timer that does not hold the queue | S02, S04, S08; S30 (retry, then the deadline); W6, W7 | No resumption after a restart (v1) |
+| `parallel` script and an event | Timer that does not hold the queue | S02, S04, S08; S30 (retry, then the deadline); W6, W7 | A restart drops the timers: the reviews are read again after the start (S17, S18) |
+| `homeassistant_started` event as a trigger | Fires when Home Assistant has started, not on an automation reload; the `homeassistant` start trigger fires while the integrations still load | S17, S18 | An integration still retrying its setup has no entity yet, and a template wait on `integration_entities` then never fires: the cameras are polled |
 
 ## BP1 coverage
 
@@ -274,6 +277,9 @@ corrections (X), #26 set (C).
 | H21 | Saturday 12:00 | `hide_outside_hours`: another rule for another camera | nothing | hours, no match | marked reviewed |
 | H22 | Saturday 12:00 | `hide_outside_hours`: another rule notifies | pixel send (normal) | hours, allowed | not marked |
 | H23 | Saturday 12:00 | `hide_outside_hours`: notified within the hours, ended after them | nothing | hours | not marked |
+| H24 | Friday 23:05 | read again after a start, ended within the hours 5 min before | nothing | late | not marked, nothing sent |
+| H25 | Saturday 12:00 | read again outside the hours, ended within the hours (hours of its end) | nothing | late | not marked, nothing sent |
+| H26 | Friday 23:00 | read again within the hours, ended outside the hours (hours of its end) | nothing | hours | marked reviewed |
 | P1 | - | "person present" required, Alice at home | nothing | presence | blocked (presence) |
 | P2 | - | delivery, Alice at home | pixel send (priority) | allowed | priority send |
 | P3 | - | Alice unavailable | pixel send (normal) | allowed | send (unknown = absent) |
@@ -362,8 +368,8 @@ scenario.
 | S14 Frigate API down | #40 API down, bounded retries (5 attempts at most, then the classic alert at 8 s) | 8.1 s Pixel ring; 8.1 s iPhone ring; 8.1 s Broken ring | allowed, no match |
 | S15 Companion payloads | #39 tag, exact review, buttons | 0.0 s Pixel critical; 0.1 s iPhone critical; 0.1 s Broken critical | allowed, no match |
 | S16 #26 set: compact and spaced variants | #26 bp2_cases, structure_cases | 18 bp2_cases + 8 structure_cases | |
-| S17 Before a restart: a send, then a wait in progress | #35 #39 state kept | 0.3 s Pixel ring; 0.3 s iPhone ring; 0.4 s Broken ring | allowed, no match |
-| S18 After the restart | #35 #39 state kept, no resumption (v1) | 3.0 s Pixel ring; 3.1 s iPhone ring; 3.1 s Broken ring | allowed, no match |
+| S17 Before a restart: sends, waits in progress, ends missed | #35 #39 state kept, ha-blueprints#34 | 0.1 s Pixel ring; 0.1 s iPhone ring; 0.2 s Broken ring; two reviews still wait for the AI (8 s and 60 s); the reviews Home Assistant will miss exist in the simulated API only | allowed, no match |
+| S18 After the restart: reviews read again from Frigate | #35 #39 state kept, ha-blueprints#34 resumption | one list read per automation, past the cache; an alert ended outside the hours, kept or never seen, marked reviewed once; one already reviewed and one over for 2 h not read again; over for 5 min within the hours: nothing sent, with a new description or at its deadline; the interrupted 8 s wait notified without a new message, the 60 s one at its deadline; no second ring at the next messages | late, no match (the review over for 5 min) |
 | S19 Edit one rule, then reload | #35 #36 edit, reload | 1.2 s Pixel ring; 1.2 s iPhone ring; 1.2 s Broken ring | allowed, no match |
 | S20 BP1 automation turned off: exclusion paused | #35 #41 BP1 detection (on/off state) | 0.1 s Pixel ring | allowed |
 | S21 Frigate's nginx cache (5 s) | every BP2 read sends X-Cache-Bypass; the simulated cache serves a stale answer without it | reads only | |

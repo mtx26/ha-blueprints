@@ -414,7 +414,8 @@ blueprint:
           name: REST commands name
           description: >-
             Change only for a second Frigate: the name you gave its copy of the
-            package (`<name>_review_id`, `<name>_events`, `<name>_reviewed`).
+            package (`<name>_review_id`, `<name>_events`, `<name>_reviews`,
+            `<name>_reviewed`).
           default: frigate_api
           selector:
             text: {}
@@ -440,6 +441,10 @@ triggers:
   - trigger: event
     id: timer
     event_type: frigate_smart_notifications_timer
+  # Not the `homeassistant` start trigger: it fires while the integrations are still loading.
+  - trigger: event
+    id: start
+    event_type: homeassistant_started
 
 variables:
   instance: !input frigate_instance
@@ -484,11 +489,17 @@ variables:
     {{ ns.d }}
   valid_id: "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$"
   payload: "{{ trigger.payload | default('') | from_json(none) if trigger.platform == 'mqtt' else none }}"
+  # The review as Frigate tells it: in its message, or read again after a start.
+  after: >-
+    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{{ payload.after }}
+    {% elif trigger.id == 'timer' and trigger.event.data.automation == key and trigger.event.data.review is mapping %}
+      {{ trigger.event.data.review }}
+    {% else %}{{ none }}{% endif %}
   # The review this run is about, when the message names it. Only Frigate's review
   # messages tell which review holds an object: a description or a confirmation is
   # matched to a review already kept.
   rid: >-
-    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{{ payload.after.id | string }}
+    {% if after is mapping %}{{ after.id | string }}
     {% elif trigger.id == 'timer' and trigger.event.data.automation == key %}{{ trigger.event.data.review_id | string }}
     {% else %}{% endif %}
   # The object this run is about, for a description or a confirmation.
@@ -499,7 +510,7 @@ variables:
   # In a dict: a camera named "123" would otherwise read as a number.
   msg: >-
     {% set c = '' %}
-    {% if trigger.id == 'review' and payload is mapping and payload.after is mapping %}{% set c = payload.after.camera %}
+    {% if after is mapping %}{% set c = after.camera %}
     {% elif trigger.platform == 'mqtt' and payload is mapping %}{% set c = payload.camera %}{% endif %}
     {{ {'camera': c | default('', true) | string} }}
 
@@ -520,6 +531,80 @@ actions:
       store: >-
         {% set s = (state_attr(store_entity, 'store') or {}).get(key) %}
         {{ s if s is mapping else {'v': 0, 'reviews': {}, 'evaluated': {}} }}
+  # After a start, the reviews whose messages were missed while Home Assistant was stopped are
+  # read again: each one is then handled as at its next message.
+  - if: "{{ trigger.id == 'start' }}"
+    then:
+      # The wake-ups armed before the restart died with it: the next run of each review arms again.
+      - variables:
+          cleared: >-
+            {% set ns = namespace(d={}) %}
+            {% for k, v in store.reviews.items() %}{% set ns.d = dict(ns.d, **{k: dict(v, timer=none)}) %}{% endfor %}
+            {{ dict(store, v=store.v + 1, reviews=ns.d) }}
+      - event: frigate_smart_notifications_store
+        event_data:
+          key: "{{ key }}"
+          value: "{{ cleared }}"
+      - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == cleared.v }}"
+        timeout: 5
+      # The cameras' names cannot be read until Frigate's entities are available again, for
+      # two minutes at most. Polled: a template wait never fires while the integration has
+      # created no entity yet.
+      - repeat:
+          while: >-
+            {% set ns = namespace(n=0) %}
+            {% for e in integration_entities('frigate') | select('match', 'camera\.')
+               if state_attr(e, 'camera_name') and config_entry_id(e) == instance %}{% set ns.n = ns.n + 1 %}{% endfor %}
+            {{ ns.n == 0 and repeat.index <= 24 }}
+          sequence:
+            - delay: 5
+      - action: "rest_command.{{ api }}_reviews"
+        data:
+          after: "{{ (as_timestamp(now()) - 3600) | int }}"
+        response_variable: listed
+        continue_on_error: true
+      - if: "{{ listed is not defined or listed.status != 200 or listed.content is not list }}"
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: blueprints.frigate_smart_notifications
+              message: >-
+                Reviews missed while Home Assistant was stopped not read again: Frigate answered
+                {{ listed.status if listed is defined else 'nothing' }}; not retried.
+          - stop: Frigate did not list its reviews
+  # One review at a time, oldest first: the next one waits in the queue behind this run.
+  - variables:
+      replay: >-
+        {% if trigger.id == 'start' %}
+          {% set ns = namespace(l=[]) %}
+          {% for r in listed.content | selectattr('start_time', 'number') | sort(attribute='start_time')
+             if r.get('id') and r.get('camera') %}
+            {% set d = r.data if r.data is mapping else {} %}
+            {% set ns.l = ns.l + [{'id': r.id | string, 'camera': r.camera | string, 'severity': r.get('severity'),
+                                   'end_time': r.get('end_time'),
+                                   'data': {'detections': d.detections or [], 'objects': d.objects or []}}] %}
+          {% endfor %}
+          {{ ns.l }}
+        {% elif trigger.id == 'timer' and trigger.event.data.automation == key and trigger.event.data.next is list %}
+          {{ trigger.event.data.next }}
+        {% else %}{{ [] }}{% endif %}
+  - if: "{{ replay | count > 0 }}"
+    then:
+      - event: frigate_smart_notifications_timer
+        event_data:
+          automation: "{{ key }}"
+          review_id: "{{ replay[0].id }}"
+          review: "{{ replay[0] }}"
+          next: "{{ replay[1:] }}"
+          read: "{{ now_ts if trigger.id == 'start' else trigger.event.data.read }}"
+  - if: "{{ trigger.id == 'start' }}"
+    then:
+      - stop: Reviews read again after the start
+  # A review heard from since the reviews were read: its own message is fresher than this copy.
+  - condition: >-
+      {{ not (trigger.id == 'timer' and after is mapping
+              and (store.reviews.get(rid) or {}).get('seen') | float(0) > trigger.event.data.read | float(0)) }}
   # Unknown camera of a named instance: another instance, or a camera entity unavailable.
   - condition: "{{ msg.camera == '' or msg.camera in cams }}"
   - condition: "{{ rid == '' or rid is match(valid_id) }}"
@@ -537,8 +622,8 @@ actions:
       rid: "{{ rid or known }}"
       rv: >-
         {% set old = store.reviews.get(rid) if rid else none %}
-        {% if trigger.id == 'review' %}
-          {% set a = payload.after %}{% set d = a.data if a.data is mapping else {} %}
+        {% if after is mapping %}
+          {% set a = after %}{% set d = a.data if a.data is mapping else {} %}
           {% set base = old if old is mapping else {'phones': {}, 'sent': {}} %}
           {{ dict(base, camera=a.camera | string, severity=a.severity,
                   detections=((base.get('detections') or []) + (d.detections or [])) | map('string')
@@ -591,7 +676,13 @@ actions:
       # Object not in a kept review yet: the confirmation is kept, and the review's
       # message that lists the object brings it back.
       - stop: No review for this message
-  - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 }}"
+  # Read again after a start, over for more than a minute: nothing new is sent for it (a wait,
+  # a delay or the hours may have passed meanwhile) and it is judged by the hours of its end.
+  - variables:
+      late: >-
+        {{ rv.end is number and (rv.late | default(false)
+                                 or (trigger.id == 'timer' and after is mapping and rv.end < now_ts - 60)) }}
+  - condition: "{{ rid in store.reviews or rv.end is not number or rv.end >= now_ts - 60 or late }}"
   - condition: >-
       {{ rv.camera in cams and (eid == '' or eid in rv.detections) and (msg.camera == '' or msg.camera == rv.camera) }}
   # Rules that may concern this review, before reading its objects.
@@ -627,7 +718,7 @@ actions:
       # Decision of every rule, then of every phone: see docs/frigate_smart_notifications.en.md.
       d: >-
         {%- set days7 = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] -%}
-        {%- set local = as_datetime(now_ts) | as_local -%}
+        {%- set local = as_datetime(rv.end if late else now_ts) | as_local -%}
         {%- set wd = days7[local.weekday()] -%}
         {%- set yd = days7[(local.weekday() + 6) % 7] -%}
         {%- set now_min = local.hour * 60 + local.minute -%}
@@ -728,6 +819,7 @@ actions:
           {%- elif not in_hours and not (prio and r.get('priority_ignores_hours', true)) -%}{%- set status = 'hours' -%}
           {%- elif not present_ok and not (prio and r.get('priority_ignores_presence', true)) -%}{%- set status = 'presence' -%}
           {%- elif not cool_ok and not (prio and r.get('priority_ignores_cooldown', true)) -%}{%- set status = 'delay' -%}
+          {%- elif late -%}{%- set status = 'late' -%}
           {%- else -%}{%- set status = 'allowed' -%}
           {%- endif -%}
           {%- if status in ['waiting', 'held'] and not past -%}{%- set ns.pending = true -%}{%- endif -%}
@@ -838,7 +930,8 @@ actions:
         {#- A review whose objects are all marked does not hold the delay of its rules. -#}
         {%- set sent = {} if ns.any_rejected and not ns.any_allowed and not ns.any_kept else ns.sent -%}
         {#- Hidden once, when ended and settled: outside the hours of every rule it matches, never
-            notified (the hours are judged now: one notified before its rule's end time stays). -#}
+            notified (the hours are judged now, or at its end when read again late: one notified
+            before its rule's end time stays). -#}
         {%- set judged = ns.rules | rejectattr('status', 'in', ['no match', 'no phone']) | map(attribute='status') | list -%}
         {%- set hide = hide_outside and rv.end is number and not ns.pending and not (rv.hidden | default(false))
                        and (rv.phones or {}) | count == 0
@@ -846,6 +939,7 @@ actions:
         {{ {'why': ns.rules | map(attribute='status') | list,
             'actions': p.actions, 'timer': p.timer, 'arm': arm, 'hide': hide,
             'review': dict(rv, t0=ns.t0, sent=sent, phones=dict(rv.phones or {}, **p.phones), hidden=(rv.hidden | default(false)) or hide,
+                           late=late,
                            retries=0 if api_ok else (rv.retries | default(0)) + 1,
                            timer=p.timer if arm else (rv.timer if rv.timer is number else none))} }}
   # Keep the state, bounded: reviews seen within an hour (or the longest delay), at most 30.
