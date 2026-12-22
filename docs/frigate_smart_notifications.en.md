@@ -33,7 +33,10 @@ Tracking issue: [#25](https://github.com/mtx26/netvue-bridge/issues/25).
   (`script.frigate_smart_notifications_timer`), the send script
   (`script.frigate_smart_notifications_send`) and the history exclusion.
   BP1's package (`frigate_api.yaml`) is not needed. Without one of the
-  scripts or the sensor, every run stops with an error in the log.
+  scripts or the sensor, every run stops with an error in the log. If the
+  sensor does not record the state within 5 s, the run still sends, with a
+  warning in the log: an alert is never dropped, but a later message may
+  ring again.
 
   Copy it to `<config>/packages/`, enable packages in `configuration.yaml`,
   replace `http://frigate.example:5000` with Frigate's internal address (port

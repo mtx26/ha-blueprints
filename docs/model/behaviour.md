@@ -46,7 +46,8 @@ sequenceDiagram
 ```
 
 Each run reads the automation's entry in the store, decides, and writes it
-back before sending. The timer script waits outside the automation's queue.
+back before sending. If the sensor does not show the new version within
+5 s, the run warns in the log and sends anyway. The timer script waits outside the automation's queue.
 When the description wins, the timer still fires at the deadline and finds
 nothing new to send. A BP1 confirmation follows the description's path.
 

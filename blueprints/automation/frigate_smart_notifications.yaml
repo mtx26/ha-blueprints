@@ -557,10 +557,14 @@ actions:
         timeout: 5
       - if: "{{ not wait.completed }}"
         then:
-          - stop: >-
-              sensor.frigate_smart_notifications did not keep the state within 5 s: check the
-              package examples/packages/frigate_smart_notifications.yaml
-            error: true
+          - action: system_log.write
+            data:
+              level: warning
+              logger: blueprints.frigate_smart_notifications
+              message: >-
+                sensor.frigate_smart_notifications did not keep the state within 5 s: going on, a
+                later message may ring again. Check the package
+                examples/packages/frigate_smart_notifications.yaml
   # A timer's review no longer kept: read it.
   - if: "{{ rv is not mapping and rid != '' }}"
     then:
@@ -871,13 +875,17 @@ actions:
   # The next queued message must read this state.
   - wait_template: "{{ ((state_attr(store_entity, 'store') or {}).get(key) or {}).get('v') == new_store.v }}"
     timeout: 5
-  # Before the sends: a state that is not kept would make every message ring again.
+  # An alert is never dropped: a state not kept may only make a later message ring again.
   - if: "{{ not wait.completed }}"
     then:
-      - stop: >-
-          sensor.frigate_smart_notifications did not keep the state within 5 s: check the
-          package examples/packages/frigate_smart_notifications.yaml
-        error: true
+      - action: system_log.write
+        data:
+          level: warning
+          logger: blueprints.frigate_smart_notifications
+          message: >-
+            sensor.frigate_smart_notifications did not keep the state within 5 s: going on, a
+            later message may ring again. Check the package
+            examples/packages/frigate_smart_notifications.yaml
   # Wake up at the deadline, after the shortest time between updates, or to read the API again.
   - if: "{{ d.arm }}"
     then:
