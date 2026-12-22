@@ -145,6 +145,10 @@ async def fixed_time():
         routine("Home", reminder_time=r, person="person.bob", notification_title="Hi",
                 notification_message="Go now", done_label="OK", notification_group="morning"),
         routine("Ticked", reminder_time=r),
+        routine("Paused", reminder_time=r, extra_conditions=[
+            {"condition": "state", "entity_id": "device_tracker.bob", "state": "not_home"}]),
+        routine("Allowed", reminder_time=r, extra_conditions=[
+            {"condition": "state", "entity_id": "device_tracker.bob", "state": "home"}]),
     )
     await sleep_until(at(MON, r), 6)
     got = pushes("Brush teeth")
@@ -160,8 +164,10 @@ async def fixed_time():
     home = pushes("Home")
     check("texts from the form", len(home) == 1 and home[0]["title"] == "Hi" and home[0]["message"] == "Go now"
           and home[0]["data"]["group"] == "morning" and home[0]["data"]["actions"][0]["title"] == "OK", f"{home}")
+    check("extra condition true", len(pushes("Allowed")) == 1, f"{pushes('Allowed')}")
     for name, why in [("Weekday", "weekday filter"), ("End time", "end time"),
-                      ("Away", "presence off"), ("Ticked", "already done")]:
+                      ("Away", "presence off"), ("Ticked", "already done"),
+                      ("Paused", "extra condition false")]:
         ran = (await last_triggered(name) or 0) >= at(MON, r).timestamp()
         check(why, ran and not pushes(name), f"{name}: ran at {r}, no push")
 

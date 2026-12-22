@@ -383,7 +383,8 @@ blueprint in `automations.yaml`:
 | fixed time | One push per phone at the time, standard payload (`title`, `message`, `data.tag`, `data.group`, a Done action carrying the date) |
 | item created | The missing item is added, to do |
 | texts from the form | Title, message, button label and group from the inputs |
-| weekday filter, end time, presence off, already done | The automation runs at the time and sends nothing |
+| weekday filter, end time, presence off, already done, extra condition false | The automation runs at the time and sends nothing |
+| extra condition true | One push |
 | wake-up + N | Nothing at the fixed time; one push at the first minute after the wake-up time + 30 min |
 | midnight reset | A ticked item is back to do at 00:00 |
 | done action | Yesterday's button and another routine's button tick nothing; today's ticks the item |

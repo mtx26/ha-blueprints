@@ -101,6 +101,14 @@ blueprint:
             entity:
               filter:
                 domain: person
+        extra_conditions:
+          name: Only when these conditions hold
+          description: >-
+            Empty = always. For example, no reminder while the house is in
+            night mode, or while a vacation switch is on.
+          default: []
+          selector:
+            condition: {}
     notification_section:
       name: Notification
       icon: mdi:cellphone-message
@@ -271,6 +279,9 @@ actions:
   - condition: template
     alias: The person is home
     value_template: "{{ not person or is_state(person, 'home') }}"
+  - alias: The extra conditions hold
+    condition: and
+    conditions: !input extra_conditions
   - condition: template
     alias: The routine is not ticked yet
     value_template: "{{ status == 'needs_action' }}"
