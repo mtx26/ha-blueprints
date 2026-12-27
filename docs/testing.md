@@ -334,6 +334,10 @@ Checks outside the table, in the same script:
   listed keeps its name; each label is named when the API did not answer),
   `android_channel` and `critical_volume`, their defaults, and the three
   `notification_group` values.
+- `N1` to `N6`: a recognised name in the automatic title, also with two people
+  of whom one is unknown; never BP1's mark; `show_names` off; `{names}` in a
+  custom title; a name that comes late updates quietly; a known name still
+  rings.
 - `G1`: short `tag`, with the last 8 characters of the instance.
 - `G2`: worst case, a `tag` of 64 bytes at most.
 - `T6`: a priority is critical when the rule asks for it.

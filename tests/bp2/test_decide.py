@@ -438,6 +438,24 @@ async def main():
                    {"e1": event(desc={"description": "Colis", "delivery": True})}, t0)
     check("M4", d["actions"][0]["data"]["message"] == "person: Colis (priority)",
           "message placeholders {objects}, {description}, {level}", d)
+    # Names recognised by Frigate: they inform, they never hold a notification.
+    title = lambda d: d["actions"][0]["data"]["title"] if d["actions"] else None
+    two = review(objects=(("e1", "person"), ("e2", "person")))
+    d = env.decide([nowait1], two, {"e1": event(sub_label="Alice"), "e2": event()}, t0)
+    check("N1", title(d) == "Front door · Alice" and d["actions"][0]["data"]["message"] == "person",
+          "name in the automatic title, unknown person beside", d)
+    d = env.decide([nowait1], review(), {"e1": event(sub_label="false_positive")}, t0)
+    check("N2", title(d) == "Front door", "the mark is not a name (exclusion off)", d)
+    d = env.decide([dict(nowait1, show_names=False)], review(), {"e1": event(sub_label="Alice")}, t0)
+    check("N3", title(d) == "Front door", "names hidden", d)
+    d = env.decide([dict(nowait1, title="{names} ({camera})")], two,
+                   {"e1": event(sub_label="Alice"), "e2": event(sub_label="Bob")}, t0)
+    check("N4", title(d) == "Alice, Bob (Front door)", "{names} in a custom title", d)
+    d = env.decide([nowait1], review(), {"e1": event()}, t0)
+    d = env.decide([nowait1], apply(review(), d), {"e1": event(sub_label="Alice")}, t0 + 5)
+    check("N5", kinds(d) == ["update"] and title(d) == "Front door · Alice", "late name: quiet update", d)
+    d = env.decide([nowait1], review(), {"e1": event(sub_label="Alice")}, t0)
+    check("N6", kinds(d) == ["send"], "a known person still rings", d)
     # Wording and phone settings (ha-blueprints#18): defaults above, chosen values here.
     words = dict(nowait1, objects=[], video_button_label="Vidéo", live_button_label="Direct", tap_action="live",
                  normal_label="normale", message="{objects} ({level})")
