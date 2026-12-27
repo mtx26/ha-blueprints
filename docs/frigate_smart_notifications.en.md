@@ -120,14 +120,15 @@ needed: [Why not a single Frigate field?](bp1.en.md#why-not-a-single-frigate-fie
 | Critical notification | `critical` | `never`; `priority`, `always` |
 | Volume of a critical notification (iOS) | `critical_volume` | 1.0 (0 to 1) |
 | Show an image, Show the AI description | `show_image`, `show_description` | on |
+| Show the names recognised by Frigate | `show_names` | on; see **Names** |
 | Touching the notification opens | `tap_action` | `review`; `live`, `none` |
 | Video button, Live button | `video_button`, `live_button` | on |
 | Video button label, Live button label | `video_button_label`, `live_button_label` | `Video`, `Live` |
 | Title, Message, Sound | `title`, `message`, `sound` | automatic |
 | `{level}` of a priority notification, of a normal notification | `priority_label`, `normal_label` | `priority`, `normal` |
 
-Title and message accept `{camera}`, `{objects}` (the objects, named by
-`object_names`), `{description}` and `{level}` (`priority_label` or
+Title and message accept `{camera}`, `{names}` (see **Names**), `{objects}`
+(the objects, named by `object_names`), `{description}` and `{level}` (`priority_label` or
 `normal_label`): a value of a repeatable rule is not a Jinja template.
 
 Examples: [`examples/frigate_smart_notifications/`](../examples/frigate_smart_notifications/).
@@ -166,6 +167,13 @@ means Frigate has no description for the object: check its event in Frigate's
 so a short pass is never described. Set `tracked_object_end: true` and keep
 `wait_for_ai` on. A description that comes after the deadline updates the
 notification, as the transitions below describe.
+
+**Names**: the sub label Frigate gives an object (a recognised face, a known
+license plate) is added to the automatic title: "Garage · Alice". It only
+informs: no name ever holds, delays or silences a notification, so a wrong one
+hides nobody. A name found after the notification updates it quietly
+(`silent_updates`). BP1's mark is never shown as a name. A custom title shows
+the names only where it has `{names}`, empty when Frigate knows nobody.
 
 **Objects**: with the exclusion, a marked object is skipped; without a
 confirmation at the deadline, `no_confirmation` applies. An incomplete API answer is

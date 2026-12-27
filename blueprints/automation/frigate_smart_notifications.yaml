@@ -219,6 +219,11 @@ blueprint:
                   default: true
                   selector:
                     boolean: {}
+                show_names:
+                  label: Show the names recognised by Frigate (faces, known plates)
+                  default: true
+                  selector:
+                    boolean: {}
                 tap_action:
                   label: Touching the notification opens
                   default: review
@@ -249,7 +254,7 @@ blueprint:
                   selector:
                     text: {}
                 title:
-                  label: Title (empty = automatic; {camera} {objects} {description} {level})
+                  label: Title (empty = automatic; {camera} {names} {objects} {description} {level})
                   selector:
                     text: {}
                 message:
@@ -732,7 +737,7 @@ actions:
           {%- set devs = (r.get('devices') or []) | select('in', phones) | list -%}
           {%- set sel = r.get('cameras') or [] -%}
           {%- set want = r.get('objects') or [] -%}
-          {%- set o = namespace(rel=[], adm=[], marked=0, known=0, unsettled=0, prio=none, text=none, labels=[]) -%}
+          {%- set o = namespace(rel=[], adm=[], marked=0, known=0, unsettled=0, prio=none, text=none, labels=[], names=[]) -%}
           {%- for x in rv.detections -%}
             {%- set e = events.get(x) -%}
             {%- if (e is mapping and (want | count == 0 or e.label in want))
@@ -760,6 +765,10 @@ actions:
                   or (mark == 'unknown' and past and policy == 'allow_unmarked') -%}
               {%- set o.adm = o.adm + [x] -%}
               {%- set o.labels = o.labels + [e.label if e is mapping else rv.labels | join(', ')] -%}
+              {#- The mark is never a name, even when the exclusion is off. -#}
+              {%- if e is mapping and e.sub_label is string and e.sub_label | trim and e.sub_label != fp_label -%}
+                {%- set o.names = o.names + [e.sub_label | trim] -%}
+              {%- endif -%}
               {%- set raw = e.description | trim if has_desc else '' -%}
               {%- set j = raw | from_json('-') if raw else '-' -%}
               {%- set valid = j is mapping and j.description is string -%}
@@ -833,7 +842,7 @@ actions:
           {%- endif -%}
           {%- set ns.rules = ns.rules + [{'i': i, 'name': rname, 'status': status, 'level': level, 'devices': devs,
                                           'image': o.prio or (o.adm | first | default(none)), 'text': o.text,
-                                          'labels': o.labels | unique | list, 'rule': r}] -%}
+                                          'labels': o.labels | unique | list, 'names': o.names | unique | list, 'rule': r}] -%}
         {%- endfor -%}
         {%- set deadline = (ns.t0 or now_ts) + max_wait | float(8) -%}
         {#- Phones: highest level allowed; content of the first allowed rule at that level. -#}
@@ -868,11 +877,12 @@ actions:
             {%- set objs = nm.l | join(', ') -%}
             {%- set level_name = (r.get('priority_label') or 'priority') if lvl == 'priority' else (r.get('normal_label') or 'normal') -%}
             {%- set text = cr.text if r.get('show_description', true) and cr.text else '' -%}
+            {%- set who = cr.names | join(', ') if r.get('show_names', true) else '' -%}
             {%- set fill = namespace(t=r.get('title') or '', m=r.get('message') or '') -%}
-            {%- for a, b in [['{camera}', cam_name], ['{objects}', objs], ['{description}', text], ['{level}', level_name]] -%}
+            {%- for a, b in [['{camera}', cam_name], ['{names}', who], ['{objects}', objs], ['{description}', text], ['{level}', level_name]] -%}
               {%- set fill.t = fill.t | replace(a, b) -%}{%- set fill.m = fill.m | replace(a, b) -%}
             {%- endfor -%}
-            {%- set title = fill.t or cam_name -%}
+            {%- set title = fill.t or (cam_name ~ (' · ' ~ who if who else '')) -%}
             {%- set message = fill.m or text or objs or cam -%}
             {%- set preview = '/api/frigate/' ~ client_id ~ '/notifications/' ~ rid ~ '/review_preview.gif' -%}
             {%- set live = 'entity_id:' ~ cams[cam] -%}
