@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Replays the BP1 scenarios in a disposable Home Assistant with Mosquitto and two
 # simulated Frigate 0.18.4 APIs, on an internal Docker network with no published port.
-# Usage: tests/run.sh [contract,api,scope,consumer,reload,activity|outage]   (needs Docker; downloads two pinned files once)
+# Usage: tests/run.sh [contract,api,scope,consumer,reload,activity,outage]   (needs Docker; downloads two pinned files once)
+#        tests/run.sh not:scope,contract   every group but these
 #        tests/run.sh real   same environment with a disposable Frigate 0.18.4 instead of the simulations
 # BP1_OUT: output directory (default: a new temporary one) for mqtt-trace.txt, the trace of the test broker.
 set -euo pipefail
@@ -80,7 +81,10 @@ if [ "${1:-}" = real ]; then
 else
   scenarios main "${1:-}" || status=1
 fi
-if [ -z "${1:-}" ] || [ "${1:-}" = outage ]; then
+groups=${1:-}
+case ",${groups#not:}," in *,outage,*) named=1 ;; *) named=0 ;; esac
+case $groups in "") outage=1 ;; real) outage=0 ;; not:*) outage=$((1 - named)) ;; *) outage=$named ;; esac
+if [ "$outage" = 1 ]; then
   # MQTT outage while a write is being verified: the broker stops, then comes back.
   scenarios outage-start || status=1
   docker stop -t 0 "$RUN-mqtt" >/dev/null

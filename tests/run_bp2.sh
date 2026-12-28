@@ -35,7 +35,8 @@ trap cleanup EXIT
 C=$WORK/config
 cp -r "$REPO/tests/bp2/config" "$C"
 mkdir -p "$C/blueprints/automation/mtx26" "$C/packages"
-# BLUEPRINT: another version to replay (a red run before a fix); ONLY: scenarios to run, S01,S02.
+# BLUEPRINT: another version to replay (a red run before a fix); ONLY: scenarios to run, S01,S02;
+# PART: one part of them, 1/3 the first third.
 cp "${BLUEPRINT:-$REPO/blueprints/automation/frigate_smart_notifications.yaml}" \
   "$C/blueprints/automation/mtx26/frigate_smart_notifications.yaml"
 # The documented packages, pointed at the simulated Frigate API: instance a
@@ -50,7 +51,7 @@ docker network create --internal "$P" >/dev/null
 docker run -d --name "$P-mqtt" --network "$P" --network-alias bp2-mqtt \
   -v "$REPO/tests/bp2/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" "$MQTT_IMAGE" >/dev/null
 docker run -d --name "$P-mock" --network "$P" --network-alias bp2-mock --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e ONLY="${ONLY:-}" -v "$REPO/tests:/tests:ro" -v "$REPO/examples:/examples:ro" -v "$C:/config" -v "$OUT:/out" \
+  -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e ONLY="${ONLY:-}" -e PART="${PART:-1/1}" -v "$REPO/tests:/tests:ro" -v "$REPO/examples:/examples:ro" -v "$C:/config" -v "$OUT:/out" \
   --entrypoint python "$HA_IMAGE" -u /tests/bp2/runner.py /out >/dev/null
 # Restarted by Docker when Home Assistant restarts itself (exit code 100).
 docker run -d --name "$P-ha" --network "$P" --restart on-failure:3 --user "$(id -u):$(id -g)" \

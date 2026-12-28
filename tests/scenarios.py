@@ -779,8 +779,12 @@ def main(only=""):
               "api": lambda: api_and_mqtt(broker), "scope": lambda: scope_cases(broker, e1, e2),
               "consumer": lambda: consumer_and_logs(broker), "reload": lambda: reload_cases(broker, e1, e2),
               "activity": lambda: activity_cases(broker, e1, e2)}
+    but = only.startswith("not:")
+    names = set(filter(None, only.removeprefix("not:").split(",")))
+    if unknown := names - {*groups, "outage"}:  # outage: played by run.sh
+        raise SystemExit(f"unknown group: {', '.join(sorted(unknown))}")
     for name, run in groups.items():
-        if not only or name in only.split(","):
+        if not names or (name in names) != but:
             run()
     broker.close()
 

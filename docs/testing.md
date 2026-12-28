@@ -12,11 +12,13 @@ You need Docker, and PyYAML for the static checks.
 python tests/check_static.py                       # blueprint inputs and mode, fixtures, BP1 package (no Docker)
 shellcheck -S warning tests/*.sh tests/bp2/*.sh    # test scripts
 tests/run.sh                                       # BP1: every group, then the MQTT outage (a few minutes)
-tests/run.sh api,scope                             # BP1: some groups (contract, api, scope, consumer, reload, activity), or outage alone
+tests/run.sh api,scope                             # BP1: some groups (contract, api, scope, consumer, reload, activity, outage)
+tests/run.sh not:api,scope                         # BP1: every other group
 tests/run.sh real                                  # BP1 against a real disposable Frigate 0.18.4
 tests/run_bp2.sh unit                              # BP2 decision table, no network (seconds)
 tests/run_bp2.sh e2e                               # BP2 scenarios in a real Home Assistant (several minutes)
 tests/run_bp2.sh all [output dir]                  # both
+PART=1/3 tests/run_bp2.sh e2e                      # the first third of the BP2 scenarios
 BLUEPRINT=<other version> ONLY=S22,S23 tests/run_bp2.sh e2e   # replay some scenarios on another BP2 file
 tests/bp2/ui_form.sh <playwright-core dir> [output dir]       # screenshots of the BP2 and BP1 forms
 tests/run_routine.sh [output dir]                  # daily routine scenarios on a moved clock (a few minutes)
@@ -29,8 +31,9 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and every push to
 | Job | Runs |
 |---|---|
 | `static` | `tests/check_static.py` and shellcheck |
-| `bp1` | `tests/run.sh` |
-| `bp2` | `tests/run_bp2.sh all` |
+| `bp1-parts` | `tests/run.sh`, its groups shared between three jobs |
+| `bp2-parts` | `tests/run_bp2.sh all`, its scenarios shared between three jobs |
+| `bp1`, `bp2` | Nothing: the checks required before a merge, green when every part is |
 | `routine` | `tests/run_routine.sh` |
 
 `tests/bp2/ui_form.sh` runs by hand only. It needs a `playwright-core`
@@ -57,7 +60,7 @@ Each run creates an `--internal` Docker network (`bp1-test-<pid>` or
 - **BP1**: `mqtt-trace.txt`, the trace of the test broker (UTC time, QoS,
   retain as published, topic, payload with the AI text replaced by its
   length). It goes to `$BP1_OUT`, or to a temporary directory printed at the
-  end. CI keeps it as the `bp1-mqtt-trace` artifact.
+  end. CI keeps one per job, the `bp1-mqtt-trace-*` artifacts.
 - **BP2**: `decisions.md` (the decision table, with its rows worded in French),
   `rows.json`, `journal.txt` (MQTT messages, API calls and sends,
   timestamped), `calls.json`, `pushes.json`, `payloads.json` and

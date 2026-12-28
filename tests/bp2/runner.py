@@ -1005,7 +1005,12 @@ async def restart_home_assistant():
 
 async def run():
     only = [x for x in os.environ.get("ONLY", "").split(",") if x]
-    for sid, title, criteria, fn in SCENARIOS:
+    # Consecutive scenarios: S17 to S19, on each side of the restart, stay together.
+    part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
+    if not 1 <= part <= parts:
+        raise SystemExit(f"PART={part}/{parts}")
+    count = len(SCENARIOS)
+    for sid, title, criteria, fn in SCENARIOS[count * (part - 1) // parts:count * part // parts]:
         if only and sid not in only:
             continue
         if sid == "S18":
