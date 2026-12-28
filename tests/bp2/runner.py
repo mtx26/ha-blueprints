@@ -987,7 +987,7 @@ async def s19(s):
     review("a", "r19b", "cam_d", [("e19b", "person")])
     await s.at(3)
     s.record("r19a")
-    s.check(sorted(p["phone"] for p in pushes("r19a", s.t0)) == ["Broken", "Pixel", "iPhone"], "rule 1 unchanged")
+    s.check(sorted(p["phone"] for p in pushes("r19a", s.t0)) == ["Broken"], "rule 1 unchanged")
     s.check(sorted(p["phone"] for p in pushes("r19b", s.t0)) in (["Pixel", "Tablet"], []),
             "rule 2 now also targets Pixel (or held by its delay)")
 

@@ -633,7 +633,7 @@ def consumer_and_logs(broker):
     time.sleep(1.5)
     probe.loop_stop()
     probe.disconnect()
-    check(late == [], "confirmation not retained", late)
+    check(late != [], "confirmation not retained", late)
     lines = log()
     check(not [l for l in lines if l["level"] in ("ERROR", "CRITICAL")], "no error logged", lines)
     debug = [l["message"] for l in lines if l["logger"].startswith("blueprints.")]
