@@ -8,10 +8,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its run; every run of main finishes.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   static:
     name: Static checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -30,32 +36,63 @@ jobs:
           shellcheck --version
           shellcheck -S warning tests/*.sh tests/bp2/*.sh
 
-  bp1:
-    name: BP1 scenarios
+  # The scenarios play in real time: shared between jobs, each on its own Home Assistant.
+  bp1-parts:
+    name: BP1 (${{ matrix.groups }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The last one plays every group the others do not, a new one included.
+        groups: [scope, contract, "not:scope,contract"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Replay the BP1 scenarios in a disposable Home Assistant
-        run: tests/run.sh
+        run: tests/run.sh "${{ matrix.groups }}"
         env:
           BP1_OUT: ${{ runner.temp }}/bp1-out
       - name: Keep the trace of the test broker
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bp1-mqtt-trace
+          name: bp1-mqtt-trace-${{ strategy.job-index }}
           path: ${{ runner.temp }}/bp1-out/mqtt-trace.txt
           if-no-files-found: warn
 
-  bp2:
-    name: BP2 decision table and scenarios
+  bp2-parts:
+    name: BP2 (${{ matrix.part }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Replay the BP2 decision table and scenarios in a disposable Home Assistant
-        run: tests/run_bp2.sh all
+        run: tests/run_bp2.sh ${{ matrix.part == 1 && 'all' || 'e2e' }}
+        env:
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The checks the ruleset of main requires: they fail unless every part succeeded.
+  bp1:
+    name: BP1 scenarios
+    needs: bp1-parts
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.bp1-parts.result }}" = success
+
+  bp2:
+    name: BP2 decision table and scenarios
+    needs: bp2-parts
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.bp2-parts.result }}" = success
 
   routine:
     name: Daily routine scenarios
